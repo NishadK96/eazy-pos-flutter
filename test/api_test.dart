@@ -13,7 +13,7 @@ import 'package:eazy_pos/features/backend/domain/backend_repository.dart';
 
 void main() {
   test(
-    'quotation history sends filters and parses quotation metadata',
+    'quotation history uses the dedicated endpoint and normalized VAT',
     () async {
       late Uri requestedUri;
       final api = Api(
@@ -30,6 +30,8 @@ void main() {
                   'is_quotation': 1,
                   'contact_id': 7,
                   'final_total': 125.50,
+                  'tax_amount': '0.00',
+                  'totals': {'final_total': '303.76', 'vat_amount': '39.62'},
                   'quotation_validity_date': '2026-12-15',
                   'quotation_attention': 'Rummana',
                   'vehicle_number': 'ABC-123',
@@ -44,22 +46,21 @@ void main() {
         }),
       );
 
-      final quotations = await api.sales(
+      final quotations = await api.quotations(
         'token',
         const [],
         const [Customer(id: '7', name: 'Rummana Trading')],
-        status: 'draft',
-        subStatus: 'quotation',
       );
 
-      expect(requestedUri.queryParameters['status'], 'draft');
-      expect(requestedUri.queryParameters['sub_status'], 'quotation');
+      expect(requestedUri.path, endsWith('/connector/api/quotations'));
+      expect(requestedUri.queryParameters['page'], '1');
       expect(quotations.single.isQuotation, isTrue);
       expect(quotations.single.subStatus, 'quotation');
       expect(quotations.single.quotationValidityDate, '2026-12-15');
       expect(quotations.single.quotationAttention, 'Rummana');
       expect(quotations.single.vehicleNumber, 'ABC-123');
-      expect(quotations.single.total, 12550);
+      expect(quotations.single.total, 30376);
+      expect(quotations.single.tax, 3962);
     },
   );
 

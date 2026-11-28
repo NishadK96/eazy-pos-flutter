@@ -64,6 +64,34 @@ extension LocalizationBuildContext on BuildContext {
 }
 
 const Map<String, String> _ar = {
+  'Quotations': 'عروض الأسعار',
+  'Quotation': 'عرض سعر',
+  'View, print and share saved customer quotations.':
+      'عرض عروض أسعار العملاء المحفوظة وطباعتها ومشاركتها.',
+  'Refresh quotations': 'تحديث عروض الأسعار',
+  'Saved quotations': 'عروض الأسعار المحفوظة',
+  'Quotation value': 'إجمالي قيمة عروض الأسعار',
+  'Search quotation, customer, phone or vehicle':
+      'البحث برقم العرض أو اسم العميل أو رقم الهاتف أو المركبة',
+  'Valid until': 'صالح حتى',
+  'Created': 'تاريخ الإنشاء',
+  'Delivery date': 'تاريخ التسليم',
+  'Attention': 'عناية',
+  'Terms': 'الشروط',
+  'More actions': 'إجراءات إضافية',
+  'No quotations have been saved yet.': 'لم تُحفظ أي عروض أسعار بعد.',
+  'No quotations match your search.': 'لا توجد عروض أسعار مطابقة لبحثك.',
+  'Unable to load quotations': 'تعذّر تحميل عروض الأسعار',
+  'Unable to prepare quotation PDF': 'تعذّر تجهيز ملف PDF لعرض السعر',
+  'Unable to preview quotation': 'تعذّرت معاينة عرض السعر',
+  'Unable to print quotation': 'تعذّرت طباعة عرض السعر',
+  'Save quotation PDF': 'حفظ عرض السعر بصيغة PDF',
+  'Access denied. Ask your administrator to check your quotation viewing permission and location access.':
+      'تم رفض الوصول. اطلب من مسؤول النظام التحقق من صلاحية عرض عروض الأسعار والوصول إلى الفرع.',
+  'Access denied. Ask your administrator to check your quotation viewing, location, and Print Invoice permissions.':
+      'تم رفض الوصول. اطلب من مسؤول النظام التحقق من صلاحيات عرض عروض الأسعار والوصول إلى الفرع وطباعة الفواتير.',
+  'View quotations': 'عرض عروض الأسعار',
+  'Quotation saved': 'تم حفظ عرض السعر',
   'New Sale': 'بيع جديد',
   'Shift open': 'الوردية مفتوحة',
   'Shift closed': 'الوردية مغلقة',

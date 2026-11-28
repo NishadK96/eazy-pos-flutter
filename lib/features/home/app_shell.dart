@@ -609,7 +609,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                           Padding(
                             padding: const EdgeInsets.only(bottom: 3),
                             child: Tooltip(
-                              message: shellDestinations[i].$2,
+                              message: context.tr(shellDestinations[i].$2),
                               child: Material(
                                 color:
                                     _matchesRoute(path, shellDestinations[i].$1)

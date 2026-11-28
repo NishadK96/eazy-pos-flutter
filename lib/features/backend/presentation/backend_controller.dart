@@ -157,35 +157,17 @@ class BackendController extends AsyncNotifier<void> {
 
     Future<List<Sale>> load(String token) => ref
         .read(apiProvider)
-        .sales(
-          token,
-          current.products,
-          current.customers,
-          status: 'draft',
-          subStatus: 'quotation',
-        );
+        .quotations(token, current.products, current.customers);
 
     var token = await _token();
     try {
-      final results = await load(token);
-      return results
-          .where(
-            (sale) =>
-                sale.isQuotation || sale.subStatus.toLowerCase() == 'quotation',
-          )
-          .toList(growable: false);
+      return await load(token);
     } on ApiException catch (error) {
       if (error.statusCode != 401) rethrow;
       token = await ref
           .read(authControllerProvider.notifier)
           .refreshAccessToken();
-      final results = await load(token);
-      return results
-          .where(
-            (sale) =>
-                sale.isQuotation || sale.subStatus.toLowerCase() == 'quotation',
-          )
-          .toList(growable: false);
+      return load(token);
     }
   }
 

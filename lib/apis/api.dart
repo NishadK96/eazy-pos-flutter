@@ -2510,8 +2510,9 @@ class Api {
   Future<ErpInvoicePdf> _invoicePdf(
     String accessToken,
     String url,
-    String fallbackName,
-  ) async {
+    String fallbackName, {
+    bool requirePdfContentType = false,
+  }) async {
     final response = await _client
         .get(Uri.parse(url), headers: _authorizedHeaders(accessToken))
         .timeout(const Duration(seconds: 60));
@@ -2525,7 +2526,14 @@ class Api {
       );
     }
     final bytes = response.bodyBytes;
-    if (bytes.length < 5 ||
+    if ((requirePdfContentType &&
+            response.headers['content-type']
+                    ?.split(';')
+                    .first
+                    .trim()
+                    .toLowerCase() !=
+                'application/pdf') ||
+        bytes.length < 5 ||
         bytes[0] != 0x25 ||
         bytes[1] != 0x50 ||
         bytes[2] != 0x44 ||
@@ -2551,6 +2559,18 @@ class Api {
     return ErpInvoicePdf(
       bytes: bytes,
       fileName: match?.group(1) ?? fallbackName,
+    );
+  }
+
+  Future<ErpInvoicePdf> quotationPdf(String token, String id) {
+    if (!RegExp(r'^[1-9][0-9]*$').hasMatch(id)) {
+      throw const ApiException('The quotation has no valid server ID.');
+    }
+    return _invoicePdf(
+      token,
+      '${ApiEndPoints.quotationsUrl}/$id/pdf',
+      'quotation-$id.pdf',
+      requirePdfContentType: true,
     );
   }
 
@@ -2924,6 +2944,25 @@ class Api {
     return data
         .map((item) => _saleFromJson(item, productById, customerById))
         .toList(growable: false);
+  }
+
+  Future<List<Sale>> quotations(
+    String token,
+    List<Product> products,
+    List<Customer> customers,
+  ) async {
+    final data = await _getAllPages(
+      Uri.parse(ApiEndPoints.quotationsUrl),
+      token,
+      'quotations',
+    );
+    final productById = {for (final product in products) product.id: product};
+    final customerById = {
+      for (final customer in customers) customer.id: customer,
+    };
+    return data
+        .map((item) => _saleFromJson(item, productById, customerById))
+        .toList();
   }
 
   Future<List<Sale>> kitchenOrders({
@@ -4422,6 +4461,7 @@ class Api {
     final created = DateTime.tryParse(
       json['transaction_date']?.toString() ?? '',
     );
+    final totals = _map(json['totals']);
     return Sale(
       localId: 'server-${json['id']}',
       serverId: json['id']?.toString(),
@@ -4439,9 +4479,9 @@ class Api {
           ),
       items: lines,
       paymentMethod: payment?['method']?.toString() ?? 'due',
-      total: _money(json['final_total']),
-      tax: _money(json['tax_amount']),
-      discount: _money(json['discount_amount']),
+      total: _money(totals['final_total'] ?? json['final_total']),
+      tax: _money(totals['vat_amount'] ?? json['tax_amount']),
+      discount: _money(totals['discount_amount'] ?? json['discount_amount']),
       syncStatus: SyncStatus.synced,
       status: json['status']?.toString() ?? 'final',
       paymentStatus: json['payment_status']?.toString() ?? '',

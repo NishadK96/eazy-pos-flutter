@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:printing/printing.dart';
 
+import '../../../apis/api.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/money.dart';
 import '../../../shared/models/entities.dart';
@@ -17,8 +18,7 @@ import '../../home/module_screens.dart' show PagePad;
 import '../../invoice_layouts/domain/invoice_layout_entities.dart';
 import '../../printers/application/printer_controller.dart';
 import '../../printers/application/printer_document_service.dart';
-import '../../store/app_store.dart';
-import '../application/quotation_pdf.dart';
+import '../../invoice_layouts/presentation/invoice_layout_controller.dart';
 
 final quotationsProvider = FutureProvider.autoDispose<List<Sale>>(
   (ref) => ref.read(backendControllerProvider.notifier).loadQuotations(),
@@ -72,7 +72,11 @@ class _QuotationsScreenState extends ConsumerState<QuotationsScreen> {
             result.when(
               loading: () => const _LoadingQuotations(),
               error: (error, _) => _QuotationError(
-                message: error.toString(),
+                message: error is ApiException && error.statusCode == 403
+                    ? context.tr(
+                        'Access denied. Ask your administrator to check your quotation viewing permission and location access.',
+                      )
+                    : error.toString(),
                 onRetry: () => ref.invalidate(quotationsProvider),
               ),
               data: (all) {
@@ -192,8 +196,10 @@ class _QuotationsScreenState extends ConsumerState<QuotationsScreen> {
                     ),
                   ),
                 ),
-                DataCell(Text(_date(sale.createdAt))),
-                DataCell(Text(_displayDate(sale.quotationValidityDate))),
+                DataCell(Text(_date(context, sale.createdAt))),
+                DataCell(
+                  Text(_displayDate(context, sale.quotationValidityDate)),
+                ),
                 DataCell(
                   RiyalAmount(
                     sale.total,
@@ -255,13 +261,13 @@ class _QuotationsScreenState extends ConsumerState<QuotationsScreen> {
                 Expanded(
                   child: _SmallValue(
                     label: 'Date',
-                    value: _date(sale.createdAt),
+                    value: _date(context, sale.createdAt),
                   ),
                 ),
                 Expanded(
                   child: _SmallValue(
                     label: 'Valid until',
-                    value: _displayDate(sale.quotationValidityDate),
+                    value: _displayDate(context, sale.quotationValidityDate),
                   ),
                 ),
                 RiyalAmount(
@@ -305,10 +311,19 @@ class _QuotationsScreenState extends ConsumerState<QuotationsScreen> {
     ),
   );
 
-  Future<ErpInvoicePdf> _pdf(Sale sale) => QuotationPdf.build(
-    quotation: sale,
-    business: ref.read(appStoreProvider).business,
-  );
+  Sale? _cachedQuotation;
+  ErpInvoicePdf? _cachedPdf;
+
+  Future<ErpInvoicePdf> _pdf(Sale sale) async {
+    final cached = _cachedPdf;
+    if (identical(_cachedQuotation, sale) && cached != null) return cached;
+    final file = await ref
+        .read(invoiceLayoutControllerProvider.notifier)
+        .quotationPdf(sale.serverId ?? '');
+    _cachedQuotation = sale;
+    _cachedPdf = file;
+    return file;
+  }
 
   Future<void> _preview(Sale sale) async {
     if (preparingId != null) return;
@@ -381,9 +396,17 @@ class _QuotationsScreenState extends ConsumerState<QuotationsScreen> {
 
   void _showFailure(String message, Object error) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('${context.tr(message)}: $error')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          error is ApiException && error.statusCode == 403
+              ? context.tr(
+                  'Access denied. Ask your administrator to check your quotation viewing, location, and Print Invoice permissions.',
+                )
+              : '${context.tr(message)}: $error',
+        ),
+      ),
+    );
   }
 }
 
@@ -411,7 +434,13 @@ class _Summary extends StatelessWidget {
           ),
           MetricCard(
             label: 'Quotation value',
-            value: money(total),
+            value: context.isArabic
+                ? NumberFormat.currency(
+                    locale: 'ar',
+                    symbol: 'ر.س.',
+                    decimalDigits: 2,
+                  ).format(total / 100)
+                : money(total),
             icon: Icons.payments_outlined,
             tint: const Color(0xFF356A8A),
           ),
@@ -547,15 +576,24 @@ class _QuotationDetails extends StatelessWidget {
                     spacing: 26,
                     runSpacing: 12,
                     children: [
-                      _Detail(label: 'Created', value: _date(sale.createdAt)),
+                      _Detail(
+                        label: 'Created',
+                        value: _date(context, sale.createdAt),
+                      ),
                       _Detail(
                         label: 'Valid until',
-                        value: _displayDate(sale.quotationValidityDate),
+                        value: _displayDate(
+                          context,
+                          sale.quotationValidityDate,
+                        ),
                       ),
                       if (sale.quotationDeliveryDate.isNotEmpty)
                         _Detail(
                           label: 'Delivery date',
-                          value: _displayDate(sale.quotationDeliveryDate),
+                          value: _displayDate(
+                            context,
+                            sale.quotationDeliveryDate,
+                          ),
                         ),
                       if (sale.quotationAttention.isNotEmpty)
                         _Detail(
@@ -589,7 +627,9 @@ class _QuotationDetails extends StatelessWidget {
                             ),
                           ),
                           Text('${line.quantity} × '),
-                          RiyalAmount(line.product.sellingPrice),
+                          RiyalAmount(
+                            line.saleUnitPriceIncTax ?? line.unitPrice,
+                          ),
                         ],
                       ),
                     ),
@@ -742,10 +782,12 @@ String _quotationNumber(Sale sale) => sale.invoiceNo.trim().isEmpty
     ? 'Quotation #${sale.serverId ?? sale.localId}'
     : sale.invoiceNo.trim();
 
-String _date(DateTime value) => DateFormat('dd MMM yyyy').format(value);
+String _date(BuildContext context, DateTime value) => context.isArabic
+    ? MaterialLocalizations.of(context).formatMediumDate(value)
+    : DateFormat('dd MMM yyyy').format(value);
 
-String _displayDate(String value) {
+String _displayDate(BuildContext context, String value) {
   if (value.trim().isEmpty) return '—';
   final parsed = DateTime.tryParse(value);
-  return parsed == null ? value : _date(parsed);
+  return parsed == null ? value : _date(context, parsed);
 }
