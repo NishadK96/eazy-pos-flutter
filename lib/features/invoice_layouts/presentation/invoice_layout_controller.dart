@@ -359,12 +359,12 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       file.bytes,
       name: file.fileName,
       format: OfflineArabicReceipt.pageFormat,
+    );
+  }
+
   Future<ErpInvoicePdf> quotationPdf(String transactionId) => _authorized(
     (token) => ref.read(apiProvider).quotationPdf(token, transactionId),
   );
-
-    );
-  }
 
   Future<ErpInvoicePdf> salePdf({
     required Sale sale,
