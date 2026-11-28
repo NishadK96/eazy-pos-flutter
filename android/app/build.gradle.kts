@@ -32,9 +32,11 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // Keep the existing signer for devices already running Eazy POS.
             signingConfig = signingConfigs.getByName("debug")
+            providers.environmentVariable("EAZY_ANDROID_KEYSTORE").orNull?.let {
+                signingConfig?.storeFile = file(it)
+            }
         }
     }
 }
