@@ -32,17 +32,22 @@ jobs:
           keystore="$RUNNER_TEMP/eazy-pos-update.keystore"
           umask 077
           printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          fingerprint="$(keytool -exportcert -keystore "$keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d ' ' -f 1)"
+          test "$fingerprint" = b525d1cf8e1bf451341be05ff04a4d7d3356db35cc08463b069f683ac73408c0
           printf 'EAZY_ANDROID_KEYSTORE=%s\n' "$keystore" >> "$GITHUB_ENV"
       - name: Build Android APK
         run: >
           flutter build apk --release --no-pub
           --dart-define=EAZYERP_BASE_URL=https://eazyerp.co
           --dart-define=use_arabic=true
-      - name: Verify APK matches the installed app signer
+      - name: Sign and verify the APK for in-place updates
         run: |
           set -euo pipefail
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          "$apksigner" sign --ks "$EAZY_ANDROID_KEYSTORE" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android "$apk"
+          "$apksigner" verify --print-certs "$apk" |
             grep -Fx 'Signer #1 certificate SHA-256 digest: b525d1cf8e1bf451341be05ff04a4d7d3356db35cc08463b069f683ac73408c0'
       - uses: actions/upload-artifact@v4
         with:
