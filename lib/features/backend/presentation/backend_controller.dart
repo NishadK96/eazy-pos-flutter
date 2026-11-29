@@ -735,9 +735,14 @@ class BackendController extends AsyncNotifier<void> {
     ProductDraft draft, {
     bool quick = false,
   }) async {
-    final product = await ref
-        .read(backendRepositoryProvider)
-        .createProduct(accessToken: await _token(), draft: draft, quick: quick);
+    final repository = ref.read(backendRepositoryProvider);
+    final product = await _saveProductWithSessionRetry(
+      (token) => repository.createProduct(
+        accessToken: token,
+        draft: draft,
+        quick: quick,
+      ),
+    );
     ref.read(appStoreProvider.notifier).upsertProduct(product);
     ref.invalidateSelf();
     return product;
@@ -848,16 +853,36 @@ class BackendController extends AsyncNotifier<void> {
   }
 
   Future<Product> updateProduct(Product product, ProductDraft draft) async {
-    final updated = await ref
-        .read(backendRepositoryProvider)
-        .updateProduct(
-          accessToken: await _token(),
-          product: product,
-          draft: draft,
-        );
+    final repository = ref.read(backendRepositoryProvider);
+    final updated = await _saveProductWithSessionRetry(
+      (token) => repository.updateProduct(
+        accessToken: token,
+        product: product,
+        draft: draft,
+      ),
+    );
     ref.read(appStoreProvider.notifier).upsertProduct(updated);
     ref.invalidateSelf();
     return updated;
+  }
+
+  Future<Product> _saveProductWithSessionRetry(
+    Future<Product> Function(String token) save,
+  ) async {
+    final token = await _token();
+    try {
+      return await save(token);
+    } on ApiException catch (error) {
+      if (error.statusCode != 401) rethrow;
+      final current = ref.read(authControllerProvider).asData?.value;
+      final refreshed =
+          current != null && current.isNotEmpty && current != token
+          ? current
+          : await ref
+                .read(authControllerProvider.notifier)
+                .refreshAccessToken();
+      return save(refreshed);
+    }
   }
 
   Future<List<Product>> bulkUpdateProducts({

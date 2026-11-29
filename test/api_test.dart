@@ -1715,6 +1715,11 @@ void main() {
         expect(request.body, contains('Test Product'));
         expect(request.body, contains('name="name_ar"'));
         expect(request.body, contains('منتج تجريبي'));
+        expect(request.body, matches(RegExp(r'name="tax"\r?\n\r?\n3')));
+        expect(
+          request.body,
+          matches(RegExp(r'name="tax_type"\r?\n\r?\ninclusive')),
+        );
         return http.Response(
           _productResponse,
           201,
@@ -1727,6 +1732,8 @@ void main() {
       nameEn: 'Test Product',
       nameAr: 'منتج تجريبي',
       unitId: '1',
+      taxId: '3',
+      taxType: 'inclusive',
       purchasePrice: 1000,
       sellingPrice: 1250,
       locationIds: ['2'],

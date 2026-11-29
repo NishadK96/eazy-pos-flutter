@@ -398,6 +398,22 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                   ),
                 ),
                 cell(
+                  _dropdown('Applicable tax', _taxId, state.taxes, (value) {
+                    setState(() => _taxId = value);
+                    final purchase = double.tryParse(_purchase.text);
+                    final multiplier = 1 + _taxPercent(state) / 100;
+                    if (purchase != null) {
+                      _purchaseInc.text = (purchase * multiplier)
+                          .toStringAsFixed(2);
+                    }
+                    if (sellingIncludesTax) {
+                      _recalculateSellingExcludingTax(state);
+                    } else {
+                      _recalculateSellingInc(state);
+                    }
+                  }),
+                ),
+                cell(
                   _priceField(
                     sellingIncludesTax ? _sellingInc : _selling,
                     sellingIncludesTax
@@ -427,13 +443,6 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                 spacing: 12,
                 runSpacing: 12,
                 children: [
-                  cell(
-                    _dropdown('Applicable tax', _taxId, state.taxes, (value) {
-                      setState(() => _taxId = value);
-                      _recalculatePrices(state);
-                      _recalculateSellingInc(state);
-                    }),
-                  ),
                   cell(
                     _choice(
                       'Selling price tax type',
