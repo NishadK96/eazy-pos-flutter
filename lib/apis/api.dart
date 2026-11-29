@@ -2893,22 +2893,47 @@ class Api {
       accessToken,
       'stock report',
     );
-    return data
-        .map(
-          (item) => StockItem(
-            productId: item['product_id'].toString(),
-            variationId: item['variation_id'].toString(),
-            name: item['product']?.toString() ?? '',
-            sku: item['sku']?.toString() ?? '',
-            unit: item['unit']?.toString() ?? '',
-            stock: _number(item['stock']).floor(),
-            minimumStock: _number(item['alert_quantity']).floor(),
-            unitPrice: _money(item['unit_price']),
-            locationName: item['location_name']?.toString() ?? '',
-          ),
-        )
-        .toList(growable: false);
+    return data.map(_stockItemFromJson).toList(growable: false);
   }
+
+  Future<({List<StockItem> items, int lastPage})> stockReportPage(
+    String accessToken,
+    int page,
+  ) async {
+    final response = await _client
+        .get(
+          Uri.parse(
+            ApiEndPoints.stockReportUrl,
+          ).replace(queryParameters: {'page': '$page'}),
+          headers: _authorizedHeaders(accessToken),
+        )
+        .timeout(const Duration(seconds: 20));
+    final json = _requireObject(response, 'stock report');
+    final data = json['data'];
+    if (data is! List)
+      throw const ApiException('Invalid stock report response.');
+    final lastPage =
+        int.tryParse(_map(json['meta'])['last_page']?.toString() ?? '') ?? 1;
+    return (
+      items: data
+          .whereType<Map<String, dynamic>>()
+          .map(_stockItemFromJson)
+          .toList(growable: false),
+      lastPage: lastPage < 1 ? 1 : lastPage,
+    );
+  }
+
+  StockItem _stockItemFromJson(Map<String, dynamic> item) => StockItem(
+    productId: item['product_id'].toString(),
+    variationId: item['variation_id'].toString(),
+    name: item['product']?.toString() ?? '',
+    sku: item['sku']?.toString() ?? '',
+    unit: item['unit']?.toString() ?? '',
+    stock: _number(item['stock']).floor(),
+    minimumStock: _number(item['alert_quantity']).floor(),
+    unitPrice: _money(item['unit_price']),
+    locationName: item['location_name']?.toString() ?? '',
+  );
 
   Future<Map<String, dynamic>> report(
     String accessToken,

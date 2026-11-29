@@ -64,6 +64,11 @@ extension LocalizationBuildContext on BuildContext {
 }
 
 const Map<String, String> _ar = {
+  'Counts and filters apply to the current page.':
+      'الأعداد وعوامل التصفية تخص الصفحة الحالية.',
+  'Unable to load stock. Use Refresh to try again.':
+      'تعذّر تحميل المخزون. اضغط على تحديث للمحاولة مرة أخرى.',
+  'No matching stock on this page.': 'لا توجد أصناف مطابقة في هذه الصفحة.',
   'Quotations': 'عروض الأسعار',
   'Quotation': 'عرض سعر',
   'View, print and share saved customer quotations.':

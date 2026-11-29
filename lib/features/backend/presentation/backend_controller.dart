@@ -152,6 +152,22 @@ class BackendController extends AsyncNotifier<void> {
     }
   }
 
+  Future<({List<StockItem> items, int lastPage})> loadStockReportPage(
+    int page,
+  ) async {
+    final api = ref.read(apiProvider);
+    final token = await _token();
+    try {
+      return await api.stockReportPage(token, page);
+    } on ApiException catch (error) {
+      if (error.statusCode != 401) rethrow;
+      final refreshed = await ref
+          .read(authControllerProvider.notifier)
+          .refreshAccessToken();
+      return api.stockReportPage(refreshed, page);
+    }
+  }
+
   Future<List<Sale>> loadQuotations() async {
     final current = ref.read(appStoreProvider);
 

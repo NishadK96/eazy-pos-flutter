@@ -183,13 +183,12 @@ class EazyErpBackendRepository implements BackendRepository {
   ) async {
     final results = await Future.wait<Object>([
       _api.sales(accessToken, products, customers),
-      _api.stockReport(accessToken),
       _api.profitLoss(accessToken),
     ]);
     return BackendInsights(
       sales: results[0] as List<Sale>,
-      stockItems: results[1] as List<StockItem>,
-      profitLoss: results[2] as ProfitLoss,
+      stockItems: const [],
+      profitLoss: results[1] as ProfitLoss,
     );
   }
 

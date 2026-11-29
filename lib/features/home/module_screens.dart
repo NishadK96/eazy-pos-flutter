@@ -2818,6 +2818,13 @@ class LegacyPurchasesScreen extends ConsumerWidget {
   }
 }
 
+final _inventoryPageProvider = FutureProvider.autoDispose
+    .family<({List<StockItem> items, int lastPage}), int>((ref, page) {
+      return ref
+          .read(backendControllerProvider.notifier)
+          .loadStockReportPage(page);
+    });
+
 class InventoryScreen extends ConsumerStatefulWidget {
   const InventoryScreen({super.key});
   @override
@@ -2826,12 +2833,15 @@ class InventoryScreen extends ConsumerStatefulWidget {
 
 class _InventoryScreenState extends ConsumerState<InventoryScreen> {
   String filter = 'All';
+  int page = 1;
   @override
   Widget build(BuildContext context) {
-    final s = ref.watch(appStoreProvider);
-    final low = s.stockItems.where((p) => p.stock <= p.minimumStock).length,
-        out = s.stockItems.where((p) => p.stock == 0).length;
-    final rows = s.stockItems
+    final result = ref.watch(_inventoryPageProvider(page));
+    final data = result.asData?.value;
+    final items = data?.items ?? const <StockItem>[];
+    final low = items.where((p) => p.stock <= p.minimumStock).length,
+        out = items.where((p) => p.stock == 0).length;
+    final rows = items
         .where(
           (p) =>
               filter == 'All' ||
@@ -2842,9 +2852,16 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     return PagePad(
       child: Column(
         children: [
-          const PageTitle(
+          PageTitle(
             'Inventory',
-            subtitle: 'Live stock reported by EazyERP.',
+            subtitle: 'Counts and filters apply to the current page.',
+            action: IconButton(
+              tooltip: context.tr('Refresh'),
+              onPressed: result.isLoading
+                  ? null
+                  : () => ref.invalidate(_inventoryPageProvider(page)),
+              icon: const Icon(Icons.refresh),
+            ),
           ),
           const SizedBox(height: 16),
           Row(
@@ -2852,7 +2869,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
               Expanded(
                 child: MetricCard(
                   label: 'Products',
-                  value: '${s.stockItems.length}',
+                  value: data == null ? '—' : '${items.length}',
                   icon: Icons.inventory_2,
                 ),
               ),
@@ -2860,7 +2877,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
               Expanded(
                 child: MetricCard(
                   label: 'Low stock',
-                  value: '$low',
+                  value: data == null ? '—' : '$low',
                   icon: Icons.warning_amber,
                   tint: AppColors.accent,
                 ),
@@ -2869,7 +2886,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
               Expanded(
                 child: MetricCard(
                   label: 'Out of stock',
-                  value: '$out',
+                  value: data == null ? '—' : '$out',
                   icon: Icons.remove_shopping_cart,
                   tint: AppColors.danger,
                 ),
@@ -2898,38 +2915,69 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
           const SizedBox(height: 12),
           Expanded(
             child: Surface(
-              child: ListView.separated(
-                itemCount: rows.length,
-                separatorBuilder: (_, __) => const Divider(),
-                itemBuilder: (_, i) {
-                  final p = rows[i];
-                  return ListTile(
-                    title: Text(
-                      context.tr(p.name),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+              child: result.isLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : result.hasError
+                  ? const EmptyState(
+                      'Unable to load stock. Use Refresh to try again.',
+                    )
+                  : rows.isEmpty
+                  ? const EmptyState('No matching stock on this page.')
+                  : ListView.separated(
+                      itemCount: rows.length,
+                      separatorBuilder: (_, __) => const Divider(),
+                      itemBuilder: (_, i) {
+                        final p = rows[i];
+                        return ListTile(
+                          title: Text(
+                            context.tr(p.name),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            'Min ${p.minimumStock} • ${p.locationName} • ${money(p.unitPrice)}',
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              StatusBadge(
+                                p.stock == 0
+                                    ? 'Out of stock'
+                                    : p.stock <= p.minimumStock
+                                    ? 'Low: ${p.stock}'
+                                    : 'In stock: ${p.stock}',
+                                color: p.stock <= p.minimumStock
+                                    ? AppColors.danger
+                                    : AppColors.primary,
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
-                    subtitle: Text(
-                      'Min ${p.minimumStock} • ${p.locationName} • ${money(p.unitPrice)}',
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        StatusBadge(
-                          p.stock == 0
-                              ? 'Out of stock'
-                              : p.stock <= p.minimumStock
-                              ? 'Low: ${p.stock}'
-                              : 'In stock: ${p.stock}',
-                          color: p.stock <= p.minimumStock
-                              ? AppColors.danger
-                              : AppColors.primary,
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
             ),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                tooltip: context.tr('Previous page'),
+                onPressed: page <= 1 || result.isLoading
+                    ? null
+                    : () => setState(() => page--),
+                icon: const Icon(Icons.navigate_before),
+              ),
+              Text(
+                '${context.tr('Page')} $page${data == null ? '' : ' / ${data.lastPage}'}',
+              ),
+              IconButton(
+                tooltip: context.tr('Next page'),
+                onPressed:
+                    data == null || result.isLoading || page >= data.lastPage
+                    ? null
+                    : () => setState(() => page++),
+                icon: const Icon(Icons.navigate_next),
+              ),
+            ],
           ),
         ],
       ),

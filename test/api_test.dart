@@ -1334,6 +1334,13 @@ void main() {
 
     expect(requests, 2);
     expect(stock.map((item) => item.name), ['Item 1', 'Item 2']);
+
+    requests = 0;
+    final page = await api.stockReportPage('token-123', 1);
+
+    expect(requests, 1);
+    expect(page.lastPage, 2);
+    expect(page.items.single.name, 'Item 1');
   });
 
   test('create sale unwraps HTTP 200 item-level backend errors', () async {
