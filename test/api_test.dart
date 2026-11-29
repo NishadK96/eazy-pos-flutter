@@ -2616,6 +2616,37 @@ void main() {
     expect(result.coreAccounts.single.name, 'Cash drawer');
   });
 
+  test(
+    'quotation advance loads eligible branch accounts and defaults',
+    () async {
+      final api = Api(
+        client: MockClient((request) async {
+          expect(
+            request.url.path,
+            endsWith('/business-location/3/quotation-advance-payment-methods'),
+          );
+          expect(request.headers['Authorization'], 'Bearer token');
+          return http.Response(
+            '{"data":{"location_id":3,"enabled":true,"payment_methods":['
+            '{"name":"cash","label":"Cash","default_account_id":37,'
+            '"accounts":[{"id":37,"name":"Cash on hand"}]},'
+            '{"name":"cheque","label":"Cheque","default_account_id":null,'
+            '"accounts":[{"id":18,"name":"Card clearing"}]}]}}',
+            200,
+          );
+        }),
+      );
+      final methods = await api.quotationAdvancePaymentMethods('token', '3');
+      expect(methods.first.code, 'cash');
+      expect(methods.first.label, 'Cash');
+      expect(methods.first.defaultAccountId, 37);
+      expect(methods.first.accounts, {37: 'Cash on hand'});
+      expect(methods.last.code, 'cheque');
+      expect(methods.last.defaultAccountId, isNull);
+      expect(methods.last.accounts, {18: 'Card clearing'});
+    },
+  );
+
   test('quotation advance is sent without ordinary payments', () async {
     late Map<String, dynamic> sale;
     final api = Api(
@@ -2645,6 +2676,7 @@ void main() {
       quotationAdvance: const QuotationAdvanceDraft(
         amount: '115.00',
         method: 'cash',
+        accountId: 14,
         category: 'S',
       ),
     );
@@ -2654,6 +2686,7 @@ void main() {
     expect(sale['quotation_advance'], {
       'amount': '115.00',
       'method': 'cash',
+      'account_id': 14,
       'category': 'S',
     });
     expect(result['customer_advance']['reference'], 'AR-4');

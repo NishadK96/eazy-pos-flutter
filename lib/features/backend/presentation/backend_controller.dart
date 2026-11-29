@@ -400,6 +400,7 @@ class BackendController extends AsyncNotifier<void> {
 
   Future<CreatedSale> saveQuotation({
     AppState? draft,
+    String? locationId,
     String? validityDate,
     String? terms,
     String? attention,
@@ -418,10 +419,14 @@ class BackendController extends AsyncNotifier<void> {
         'Add at least one product before saving a quotation.',
       );
     }
+    final quotationLocation = locationId ?? state.locations.first.id;
+    if (advance != null && (advance.accountId ?? 0) <= 0) {
+      throw const ApiException('Choose a receiving account for the advance.');
+    }
     final token = await _token();
     final fingerprint = [
       state.customer?.id ?? state.customers.first.id,
-      state.locations.first.id,
+      quotationLocation,
       for (final line in state.cart)
         '${line.lineId}:${line.product.variationId}:${line.quantity}:${line.unitPriceIncludingTax}:${line.discount}',
       state.cartGrossDiscount,
@@ -449,7 +454,7 @@ class BackendController extends AsyncNotifier<void> {
         .read(backendRepositoryProvider)
         .createSale(
           accessToken: token,
-          locationId: state.locations.first.id,
+          locationId: quotationLocation,
           cashRegisterId: '',
           customer: state.customer ?? state.customers.first,
           lines: state.cart,
@@ -474,6 +479,12 @@ class BackendController extends AsyncNotifier<void> {
     _pendingQuotationTransactionId = null;
     return created;
   }
+
+  Future<List<QuotationAdvanceMethod>> quotationAdvancePaymentMethods(
+    String locationId,
+  ) async => ref
+      .read(apiProvider)
+      .quotationAdvancePaymentMethods(await _token(), locationId);
 
   Future<Sale> checkoutSplit(
     List<PaymentAllocation> payments, {

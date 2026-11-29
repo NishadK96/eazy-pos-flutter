@@ -46,6 +46,8 @@ abstract final class ApiEndPoints {
   static const productSkuCheckUrl = '$productWritesUrl/check-sku';
   static const customersUrl = '${Config.baseUrl}/connector/api/contactapi';
   static const salesUrl = '${Config.baseUrl}/connector/api/sell';
+  static String quotationAdvancePaymentMethodsUrl(String locationId) =>
+      '${Config.baseUrl}/connector/api/business-location/${Uri.encodeComponent(locationId)}/quotation-advance-payment-methods';
   static const quotationsUrl = '${Config.baseUrl}/connector/api/quotations';
   static String saleUrl(String id) => '$salesUrl/$id';
   static const saleReturnsUrl = '${Config.baseUrl}/connector/api/sell-return';

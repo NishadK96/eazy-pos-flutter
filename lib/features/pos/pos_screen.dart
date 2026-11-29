@@ -7239,6 +7239,8 @@ class _CurrentOrder extends ConsumerWidget {
   }) async {
     final AppState order = draft ?? ref.read(appStoreProvider);
     final total = order.cartTotal;
+    final location = order.locations.firstOrNull;
+    final locationId = location?.id;
     final validity = TextEditingController();
     final delivery = TextEditingController();
     final invoice = TextEditingController();
@@ -7247,10 +7249,45 @@ class _CurrentOrder extends ConsumerWidget {
     final vehicle = TextEditingController();
     final advanceAmount = TextEditingController();
     final informationalAdvance = TextEditingController();
-    final advanceAccount = TextEditingController();
     final taxReasonCode = TextEditingController();
     final taxReason = TextEditingController();
-    String advanceMethod = 'cash';
+    List<QuotationAdvanceMethod>? advanceMethods;
+    Object? accountError;
+    bool loadingAccounts = false;
+    QuotationAdvanceMethod? advanceMethod;
+    int? advanceAccount;
+
+    Future<void> loadAccounts(
+      BuildContext dialogContext,
+      StateSetter update,
+    ) async {
+      if (loadingAccounts || locationId == null) return;
+      update(() {
+        loadingAccounts = true;
+        accountError = null;
+      });
+      try {
+        final methods = await ref
+            .read(backendControllerProvider.notifier)
+            .quotationAdvancePaymentMethods(locationId);
+        if (!dialogContext.mounted) return;
+        update(() {
+          advanceMethods = methods;
+          advanceMethod =
+              methods.where((method) => method.code == 'cash').firstOrNull ??
+              methods.firstOrNull;
+          advanceAccount = advanceMethod?.defaultAccountId;
+          loadingAccounts = false;
+        });
+      } catch (error) {
+        if (!dialogContext.mounted) return;
+        update(() {
+          accountError = error;
+          loadingAccounts = false;
+        });
+      }
+    }
+
     String? taxCategory;
     final values = await showDialog<Map<String, String>>(
       context: context,
@@ -7468,7 +7505,14 @@ class _CurrentOrder extends ConsumerWidget {
                         ),
                         TextField(
                           controller: advanceAmount,
-                          onChanged: (_) => setDialogState(() {}),
+                          onChanged: (value) {
+                            setDialogState(() {});
+                            if ((_quotationAdvanceMinor(value) ?? 0) > 0 &&
+                                advanceMethods == null &&
+                                accountError == null) {
+                              loadAccounts(dialogContext, setDialogState);
+                            }
+                          },
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
@@ -7489,50 +7533,96 @@ class _CurrentOrder extends ConsumerWidget {
                           '${context.tr('Balance after advance')}: ${money(total - (_quotationAdvanceMinor(advanceAmount.text) ?? 0).clamp(0, total))}',
                         ),
                         const SizedBox(height: 12),
-                        DropdownButtonFormField<String>(
-                          initialValue: advanceMethod,
-                          decoration: InputDecoration(
-                            labelText: context.tr('Payment method'),
-                            prefixIcon: const Icon(Icons.credit_card_outlined),
+                        if (advanceAmount.text.trim().isNotEmpty &&
+                            loadingAccounts)
+                          const LinearProgressIndicator(),
+                        if (advanceAmount.text.trim().isNotEmpty &&
+                            location != null)
+                          Text(
+                            '${context.tr('Location')}: ${location.name} (#${location.id})',
                           ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'cash',
-                              child: Text('Cash'),
+                        if (advanceAmount.text.trim().isNotEmpty &&
+                            accountError != null)
+                          TextButton(
+                            onPressed: () =>
+                                loadAccounts(dialogContext, setDialogState),
+                            child: Text(
+                              accountError is ApiException
+                                  ? '${(accountError as ApiException).message} ${context.tr('Try again')}'
+                                  : context.tr(
+                                      'Could not load receiving accounts. Try again',
+                                    ),
                             ),
-                            DropdownMenuItem(
-                              value: 'bank_transfer',
-                              child: Text('Bank transfer'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'card',
-                              child: Text('Card'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'cheque',
-                              child: Text('Cheque'),
-                            ),
-                          ],
-                          onChanged: (value) => setDialogState(
-                            () => advanceMethod = value ?? 'cash',
                           ),
-                        ),
-                        if (advanceMethod != 'cash') ...[
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: advanceAccount,
-                            keyboardType: TextInputType.number,
+                        if (advanceAmount.text.trim().isNotEmpty &&
+                            advanceMethods?.isEmpty == true)
+                          const Text(
+                            'No advance payment methods are configured for this branch.',
+                          ),
+                        if (advanceAmount.text.trim().isNotEmpty &&
+                            advanceMethod != null)
+                          DropdownButtonFormField<QuotationAdvanceMethod>(
+                            initialValue: advanceMethod,
+                            isExpanded: true,
                             decoration: InputDecoration(
-                              labelText: context.tr('Payment account ID'),
-                              helperText: context.tr(
-                                'Required for non-cash payments',
-                              ),
+                              labelText: context.tr('Payment method'),
                               prefixIcon: const Icon(
-                                Icons.account_balance_outlined,
+                                Icons.credit_card_outlined,
                               ),
                             ),
+                            items: [
+                              for (final method in advanceMethods!)
+                                DropdownMenuItem(
+                                  value: method,
+                                  child: Text(method.label),
+                                ),
+                            ],
+                            onChanged: (value) => setDialogState(() {
+                              advanceMethod = value;
+                              advanceAccount = value?.defaultAccountId;
+                            }),
                           ),
-                        ],
+                        if (advanceAmount.text.trim().isNotEmpty)
+                          if (advanceMethod case final method?) ...[
+                            const SizedBox(height: 12),
+                            if (method.accounts.isEmpty &&
+                                advanceAccount == null)
+                              const Text(
+                                'No receiving accounts are configured for this payment method.',
+                              )
+                            else
+                              DropdownButtonFormField<int>(
+                                key: ValueKey(method.code),
+                                initialValue: advanceAccount,
+                                isExpanded: true,
+                                items: [
+                                  for (final account in method.accounts.entries)
+                                    DropdownMenuItem(
+                                      value: account.key,
+                                      child: Text(
+                                        account.value,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  if (method.defaultAccountId case final id?
+                                      when !method.accounts.containsKey(id))
+                                    DropdownMenuItem(
+                                      value: id,
+                                      child: const Text(
+                                        'Branch default account',
+                                      ),
+                                    ),
+                                ],
+                                onChanged: (id) =>
+                                    setDialogState(() => advanceAccount = id),
+                                decoration: InputDecoration(
+                                  labelText: context.tr('Receiving account'),
+                                  prefixIcon: const Icon(
+                                    Icons.account_balance_outlined,
+                                  ),
+                                ),
+                              ),
+                          ],
                         const SizedBox(height: 12),
                         TextField(
                           controller: informationalAdvance,
@@ -7659,8 +7749,7 @@ class _CurrentOrder extends ConsumerWidget {
                   return;
                 }
                 if (advanceAmount.text.trim().isNotEmpty &&
-                    advanceMethod != 'cash' &&
-                    int.tryParse(advanceAccount.text.trim()) == null) {
+                    (advanceMethod == null || (advanceAccount ?? 0) <= 0)) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
@@ -7683,8 +7772,8 @@ class _CurrentOrder extends ConsumerWidget {
                   'advanceAmount': advance == null
                       ? ''
                       : (advance / 100).toStringAsFixed(2),
-                  'advanceMethod': advanceMethod,
-                  'advanceAccount': advanceAccount.text.trim(),
+                  'advanceMethod': advanceMethod?.code ?? '',
+                  'advanceAccount': advanceAccount?.toString() ?? '',
                   'taxCategory': taxCategory ?? '',
                   'taxReasonCode': taxReasonCode.text.trim(),
                   'taxReason': taxReason.text.trim(),
@@ -7706,7 +7795,6 @@ class _CurrentOrder extends ConsumerWidget {
       vehicle,
       advanceAmount,
       informationalAdvance,
-      advanceAccount,
       taxReasonCode,
       taxReason,
     ]) {
@@ -7717,6 +7805,7 @@ class _CurrentOrder extends ConsumerWidget {
         .read(backendControllerProvider.notifier)
         .saveQuotation(
           draft: draft,
+          locationId: locationId,
           validityDate: values['validity'],
           deliveryDate: values['delivery'],
           invoiceDate: values['invoice'],

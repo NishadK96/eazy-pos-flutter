@@ -14,7 +14,11 @@ import '../features/kitchen/domain/kitchen_entities.dart';
 import '../features/app_update/domain/app_update_info.dart';
 import '../features/vouchers/domain/voucher_entities.dart';
 import '../features/backend/domain/backend_repository.dart'
-    show CustomerAdvance, CustomerAdvancePage, QuotationAdvanceDraft;
+    show
+        CustomerAdvance,
+        CustomerAdvancePage,
+        QuotationAdvanceDraft,
+        QuotationAdvanceMethod;
 import 'http_client_factory.dart';
 
 enum LoginFailure { invalidCredentials, network, server }
@@ -2560,6 +2564,81 @@ class Api {
       bytes: bytes,
       fileName: match?.group(1) ?? fallbackName,
     );
+  }
+
+  Future<List<QuotationAdvanceMethod>> quotationAdvancePaymentMethods(
+    String token,
+    String locationId,
+  ) async {
+    final uri = Uri.parse(
+      ApiEndPoints.quotationAdvancePaymentMethodsUrl(locationId),
+    );
+    final response = await _client
+        .get(uri, headers: _authorizedHeaders(token))
+        .timeout(const Duration(seconds: 20));
+    final payload = _requireObject(
+      response,
+      'quotation advance payment methods',
+    );
+    final data = payload['data'] ?? payload;
+    final methods = data is List
+        ? data
+        : _map(data)['methods'] ?? _map(data)['payment_methods'];
+    if (methods is! List && methods is! Map) {
+      throw const ApiException(
+        'Invalid quotation advance payment methods response.',
+      );
+    }
+    final entries = methods is Map
+        ? methods.entries.map(
+            (entry) => {..._map(entry.value), 'code': entry.key},
+          )
+        : (methods as List).map(_map);
+    final methodEntries = entries.toList(growable: false);
+    Object? methodCode(Map<String, dynamic> entry) =>
+        entry['code'] ??
+        entry['method'] ??
+        entry['payment_method'] ??
+        entry['name'];
+    if (methodEntries.any((entry) {
+      final code = methodCode(entry);
+      return code is! String || code.trim().isEmpty;
+    })) {
+      throw const ApiException(
+        'The ERP returned an advance payment method without a valid method code.',
+      );
+    }
+    return [
+      for (final entry in methodEntries)
+        if (methodCode(entry) case final String code)
+          (
+            code: code,
+            label: (entry['label'] ?? entry['name'] ?? code).toString(),
+            accounts: {
+              for (final account
+                  in ((entry['accounts'] ??
+                              entry['eligible_accounts'] ??
+                              entry['receiving_accounts'])
+                          as List? ??
+                      const []))
+                if (int.tryParse(
+                      '${_map(account)['id'] ?? _map(account)['account_id']}',
+                    )
+                    case final id? when id > 0)
+                  id:
+                      (_map(account)['name'] ??
+                              _map(account)['label'] ??
+                              'Account #$id')
+                          .toString(),
+            },
+            defaultAccountId: switch (int.tryParse(
+              '${entry['default_account_id']}',
+            )) {
+              final id? when id > 0 => id,
+              _ => null,
+            },
+          ),
+    ];
   }
 
   Future<ErpInvoicePdf> quotationPdf(String token, String id) {

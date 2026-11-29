@@ -24,6 +24,7 @@ class _QuotationComposerState extends ConsumerState<QuotationComposer> {
   final _lines = <CartLine>[];
   Customer? _customer;
   String _query = '';
+  int _formRevision = 0;
   bool _busy = false;
 
   Future<void> _add(Product product) async {
@@ -50,7 +51,12 @@ class _QuotationComposerState extends ConsumerState<QuotationComposer> {
       final advance = saved.customerAdvance;
       final received = ((double.tryParse(advance?.amount ?? '') ?? 0) * 100)
           .round();
-      setState(() => _lines.clear());
+      setState(() {
+        _lines.clear();
+        _customer = null;
+        _query = '';
+        _formRevision++;
+      });
       ref.invalidate(quotationsProvider);
       final messenger = ScaffoldMessenger.of(context);
       final router = GoRouter.of(context);
@@ -147,6 +153,7 @@ class _QuotationComposerState extends ConsumerState<QuotationComposer> {
           const SizedBox(height: 16),
           Surface(
             child: Autocomplete<Customer>(
+              key: ValueKey(_formRevision),
               displayStringForOption: (entry) => entry.preferredName,
               optionsBuilder: (value) {
                 final filter = value.text.trim().toLowerCase();
@@ -190,6 +197,7 @@ class _QuotationComposerState extends ConsumerState<QuotationComposer> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     TextField(
+                      key: ValueKey(_formRevision),
                       enabled: !_busy,
                       onChanged: (value) => setState(() => _query = value),
                       onSubmitted: (value) {

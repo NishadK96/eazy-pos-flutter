@@ -26,6 +26,13 @@ class CustomerAdvancePage {
   final int page, lastPage, total;
 }
 
+typedef QuotationAdvanceMethod = ({
+  String code,
+  String label,
+  Map<int, String> accounts,
+  int? defaultAccountId,
+});
+
 class QuotationAdvanceDraft {
   const QuotationAdvanceDraft({
     required this.amount,
