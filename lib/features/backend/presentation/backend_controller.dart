@@ -399,6 +399,7 @@ class BackendController extends AsyncNotifier<void> {
   );
 
   Future<CreatedSale> saveQuotation({
+    AppState? draft,
     String? validityDate,
     String? terms,
     String? attention,
@@ -408,7 +409,7 @@ class BackendController extends AsyncNotifier<void> {
     String? advancePayment,
     QuotationAdvanceDraft? advance,
   }) async {
-    final state = ref.read(appStoreProvider);
+    final AppState state = draft ?? ref.read(appStoreProvider);
     if (advance != null) _requireAdvancePermissions();
     if (state.cart.isEmpty ||
         state.customers.isEmpty ||
@@ -422,7 +423,9 @@ class BackendController extends AsyncNotifier<void> {
       state.customer?.id ?? state.customers.first.id,
       state.locations.first.id,
       for (final line in state.cart)
-        '${line.product.id}:${line.product.variationId}:${line.quantity}:${line.unitPriceIncludingTax}',
+        '${line.lineId}:${line.product.variationId}:${line.quantity}:${line.unitPriceIncludingTax}:${line.discount}',
+      state.cartGrossDiscount,
+      state.orderTaxId,
       validityDate,
       deliveryDate,
       invoiceDate,

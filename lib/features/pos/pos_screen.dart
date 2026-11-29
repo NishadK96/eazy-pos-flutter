@@ -35,6 +35,24 @@ bool get _autofocusDialogSearch => switch (defaultTargetPlatform) {
   _ => false,
 };
 
+Future<CreatedSale?> showQuotationSaveDialog(
+  BuildContext context,
+  WidgetRef ref,
+  AppState draft,
+) => const _CurrentOrder()._saveQuotation(context, ref, draft: draft);
+
+int? _quotationAdvanceMinor(String input) {
+  final amount = input.trim().replaceAll('٫', '.');
+  final normalized = amount.replaceAllMapped(
+    RegExp('[٠-٩۰-۹]'),
+    (match) => ('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(match[0]!) % 10).toString(),
+  );
+  if (!RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(normalized)) return null;
+  final value = double.tryParse(normalized);
+  if (value == null || !value.isFinite || value > 1000000000) return null;
+  return (value * 100).round();
+}
+
 final _posPaymentShortcutProvider =
     NotifierProvider.autoDispose<_PaymentShortcutNotifier, String?>(
       _PaymentShortcutNotifier.new,
@@ -7216,8 +7234,11 @@ class _CurrentOrder extends ConsumerWidget {
 
   Future<CreatedSale?> _saveQuotation(
     BuildContext context,
-    WidgetRef ref,
-  ) async {
+    WidgetRef ref, {
+    AppState? draft,
+  }) async {
+    final AppState order = draft ?? ref.read(appStoreProvider);
+    final total = order.cartTotal;
     final validity = TextEditingController();
     final delivery = TextEditingController();
     final invoice = TextEditingController();
@@ -7447,6 +7468,7 @@ class _CurrentOrder extends ConsumerWidget {
                         ),
                         TextField(
                           controller: advanceAmount,
+                          onChanged: (_) => setDialogState(() {}),
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
@@ -7458,6 +7480,13 @@ class _CurrentOrder extends ConsumerWidget {
                             ),
                             suffixText: 'SAR',
                           ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '${context.tr('Quotation total')}: ${money(total)}',
+                        ),
+                        Text(
+                          '${context.tr('Balance after advance')}: ${money(total - (_quotationAdvanceMinor(advanceAmount.text) ?? 0).clamp(0, total))}',
                         ),
                         const SizedBox(height: 12),
                         DropdownButtonFormField<String>(
@@ -7587,7 +7616,7 @@ class _CurrentOrder extends ConsumerWidget {
             ),
             FilledButton.icon(
               onPressed: () {
-                final advance = double.tryParse(advanceAmount.text.trim());
+                final advance = _quotationAdvanceMinor(advanceAmount.text);
                 bool invalidDate(TextEditingController controller) {
                   final value = controller.text.trim();
                   return value.isNotEmpty &&
@@ -7617,11 +7646,13 @@ class _CurrentOrder extends ConsumerWidget {
                   return;
                 }
                 if (advanceAmount.text.trim().isNotEmpty &&
-                    (advance == null || advance <= 0)) {
+                    (advance == null || advance <= 0 || advance > total)) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
-                        context.tr('Enter a valid advance amount.'),
+                        context.tr(
+                          'Enter an advance amount no greater than the quotation total.',
+                        ),
                       ),
                     ),
                   );
@@ -7649,7 +7680,9 @@ class _CurrentOrder extends ConsumerWidget {
                   'terms': terms.text.trim(),
                   'vehicle': vehicle.text.trim(),
                   'advancePayment': informationalAdvance.text.trim(),
-                  'advanceAmount': advanceAmount.text.trim(),
+                  'advanceAmount': advance == null
+                      ? ''
+                      : (advance / 100).toStringAsFixed(2),
                   'advanceMethod': advanceMethod,
                   'advanceAccount': advanceAccount.text.trim(),
                   'taxCategory': taxCategory ?? '',
@@ -7679,10 +7712,11 @@ class _CurrentOrder extends ConsumerWidget {
     ]) {
       controller.dispose();
     }
-    if (values == null) return null;
+    if (values == null || !context.mounted) return null;
     return ref
         .read(backendControllerProvider.notifier)
         .saveQuotation(
+          draft: draft,
           validityDate: values['validity'],
           deliveryDate: values['delivery'],
           invoiceDate: values['invoice'],

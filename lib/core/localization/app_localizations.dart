@@ -69,6 +69,26 @@ const Map<String, String> _ar = {
   'Unable to load stock. Use Refresh to try again.':
       'تعذّر تحميل المخزون. اضغط على تحديث للمحاولة مرة أخرى.',
   'No matching stock on this page.': 'لا توجد أصناف مطابقة في هذه الصفحة.',
+  'Create quotation': 'إنشاء عرض سعر',
+  'Quotation list': 'قائمة عروض الأسعار',
+  'Quotation total': 'إجمالي عرض السعر',
+  'Balance after advance': 'الرصيد بعد الدفعة المقدّمة',
+  'Add products to start a quotation.': 'أضف منتجات لبدء عرض السعر.',
+  'Clear quotation': 'إفراغ عرض السعر',
+  'Review and save quotation': 'مراجعة عرض السعر وحفظه',
+  'You can record an advance before saving.':
+      'يمكنك تسجيل دفعة مقدّمة قبل الحفظ.',
+  'Amount received': 'المبلغ المستلم',
+  'Advance payment': 'دفعة مقدّمة',
+  'Important dates': 'التواريخ المهمة',
+  'Expected invoice date': 'تاريخ الفاتورة المتوقع',
+  'Leave empty if no money is collected.':
+      'اترك الحقل فارغًا إذا لم تستلم أي مبلغ.',
+  'Enter an advance amount no greater than the quotation total.':
+      'أدخل مبلغ دفعة مقدّمة لا يتجاوز إجمالي عرض السعر.',
+  'Add document details and optionally collect an advance.':
+      'أضف تفاصيل عرض السعر وسجّل دفعة مقدّمة عند الحاجة.',
+  'Choose only the dates needed.': 'اختر التواريخ المطلوبة فقط.',
   'Quotations': 'عروض الأسعار',
   'Quotation': 'عرض سعر',
   'View, print and share saved customer quotations.':

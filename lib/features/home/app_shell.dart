@@ -174,6 +174,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         path == '/customers' ||
         path == '/sales' ||
         path == '/quotations' ||
+        path == '/quotations/new' ||
         path == '/sync' ||
         path == '/settings' ||
         path == '/settings/printers' ||
