@@ -244,8 +244,10 @@ class BackendController extends AsyncNotifier<void> {
 
   Future<({List<Sale> items, int lastPage, int total})> loadSalesPage(
     int page,
-    int perPage,
-  ) async {
+    int perPage, {
+    String? startDate,
+    String? endDate,
+  }) async {
     final current = ref.read(appStoreProvider);
 
     Future<({List<Sale> items, int lastPage, int total})> load(String token) =>
@@ -257,6 +259,8 @@ class BackendController extends AsyncNotifier<void> {
               current.customers,
               page: page,
               perPage: perPage,
+              startDate: startDate,
+              endDate: endDate,
             );
 
     final token = await ref.read(authControllerProvider.future);

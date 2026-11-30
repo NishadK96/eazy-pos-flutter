@@ -3108,6 +3108,8 @@ class Api {
     String? subStatus,
     int page = 1,
     int perPage = 25,
+    String? startDate,
+    String? endDate,
   }) async {
     final uri = Uri.parse(ApiEndPoints.salesUrl).replace(
       queryParameters: {
@@ -3115,6 +3117,8 @@ class Api {
         'page': '$page',
         'status': status,
         'order_by_date': 'desc',
+        if (startDate != null) 'start_date': startDate,
+        if (endDate != null) 'end_date': endDate,
         if (subStatus != null && subStatus.isNotEmpty) 'sub_status': subStatus,
       },
     );

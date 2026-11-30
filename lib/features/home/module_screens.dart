@@ -3979,6 +3979,8 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
   List<Sale>? _invoicePage;
   int _serverPage = 1;
   int _lastServerPage = 1;
+  int _salesRequest = 0;
+  ({String? start, String? end})? _requestedSalesDates;
 
   @override
   void initState() {
@@ -3987,7 +3989,10 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
   }
 
   Future<void> _refreshSales({int? targetPage, int? pageSize}) async {
-    if (!mounted || loadingSales) return;
+    if (!mounted) return;
+    final request = ++_salesRequest;
+    final dates = _salesDates(_periodRange(DateTime.now()));
+    _requestedSalesDates = dates;
     final requestedPage = targetPage ?? _serverPage;
     final requestedSize = pageSize ?? rowsPerPage;
     setState(() {
@@ -3997,8 +4002,13 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
     try {
       final result = await ref
           .read(backendControllerProvider.notifier)
-          .loadSalesPage(requestedPage, requestedSize);
-      if (!mounted) return;
+          .loadSalesPage(
+            requestedPage,
+            requestedSize,
+            startDate: dates.start,
+            endDate: dates.end,
+          );
+      if (!mounted || request != _salesRequest) return;
       setState(() {
         _invoicePage = result.items;
         _serverPage = requestedPage;
@@ -4006,9 +4016,13 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
         rowsPerPage = requestedSize;
       });
     } catch (error) {
-      if (mounted) setState(() => salesLoadError = error.toString());
+      if (mounted && request == _salesRequest) {
+        setState(() => salesLoadError = error.toString());
+      }
     } finally {
-      if (mounted) setState(() => loadingSales = false);
+      if (mounted && request == _salesRequest) {
+        setState(() => loadingSales = false);
+      }
     }
   }
 
@@ -4019,15 +4033,7 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
     if (showingReturns) return _buildReturnsPage(context, mobile);
     final now = DateTime.now();
     final range = _periodRange(now);
-    final dateFormat = DateFormat('yyyy-MM-dd', 'en');
-    final summaryProvider = _salesHistorySummaryProvider((
-      start: period == 'All sales' ? null : dateFormat.format(range.start),
-      end: period == 'All sales'
-          ? null
-          : dateFormat.format(
-              DateTime(range.end.year, range.end.month, range.end.day - 1),
-            ),
-    ));
+    final summaryProvider = _salesHistorySummaryProvider(_salesDates(range));
     final summaryState = ref.watch(summaryProvider);
     final summary = summaryState.asData?.value;
     final summaryPlaceholder = context.tr(
@@ -4036,15 +4042,12 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
     final normalizedQuery = query.trim().toLowerCase();
     final sales =
         (_invoicePage ??
-                state.sales
+                (period == 'All sales' ? state.sales : const <Sale>[])
                     .where(
                       (sale) => !sale.isQuotation && sale.status == 'final',
                     )
                     .take(rowsPerPage))
             .where((sale) {
-              final inRange =
-                  !sale.createdAt.isBefore(range.start) &&
-                  sale.createdAt.isBefore(range.end);
               final matchesQuery =
                   normalizedQuery.isEmpty ||
                   sale.invoiceNo.toLowerCase().contains(normalizedQuery) ||
@@ -4066,8 +4069,7 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
               final matchesAmount =
                   (minimumAmount == null || sale.total >= minimumAmount!) &&
                   (maximumAmount == null || sale.total <= maximumAmount!);
-              return inRange &&
-                  matchesQuery &&
+              return matchesQuery &&
                   matchesPayment &&
                   matchesSync &&
                   matchesCustomer &&
@@ -4180,7 +4182,7 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
           const SizedBox(height: 14),
           _SalesHistoryTabs(
             showingReturns: false,
-            onChanged: (returns) => setState(() => showingReturns = returns),
+            onChanged: _changeSalesTab,
           ),
           const SizedBox(height: 18),
           LayoutBuilder(
@@ -4406,7 +4408,7 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
           const SizedBox(height: 14),
           _SalesHistoryTabs(
             showingReturns: true,
-            onChanged: (returns) => setState(() => showingReturns = returns),
+            onChanged: _changeSalesTab,
           ),
           const SizedBox(height: 14),
           LayoutBuilder(
@@ -4603,6 +4605,33 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
     }
   }
 
+  ({String? start, String? end}) _salesDates(DateTimeRange range) {
+    if (period == 'All sales') return (start: null, end: null);
+    final format = DateFormat('yyyy-MM-dd', 'en');
+    final end = range.end;
+    return (
+      start: format.format(range.start),
+      end: format.format(DateTime(end.year, end.month, end.day - 1)),
+    );
+  }
+
+  void _changeSalesTab(bool returns) {
+    setState(() => showingReturns = returns);
+    if (!returns &&
+        _requestedSalesDates != _salesDates(_periodRange(DateTime.now()))) {
+      _reloadInvoicePeriod();
+    }
+  }
+
+  void _reloadInvoicePeriod() {
+    setState(() {
+      _invoicePage = null;
+      _serverPage = 1;
+      _lastServerPage = 1;
+    });
+    _refreshSales(targetPage: 1);
+  }
+
   DateTimeRange _periodRange(DateTime now) {
     if (period == 'Custom range' && customRange != null) {
       return DateTimeRange(
@@ -4646,6 +4675,7 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
         period = value;
         page = 1;
       });
+      if (!showingReturns) _reloadInvoicePeriod();
       return;
     }
     final selected = await showDateRangePicker(
@@ -4660,6 +4690,7 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
         period = value;
         page = 1;
       });
+      if (!showingReturns) _reloadInvoicePeriod();
     }
   }
 
@@ -4926,6 +4957,9 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
                     Expanded(
                       child: FilledButton(
                         onPressed: () {
+                          final periodChanged =
+                              period != selectedPeriod ||
+                              customRange != selectedRange;
                           setState(() {
                             period = selectedPeriod;
                             customRange = selectedRange;
@@ -4938,6 +4972,9 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
                             page = 1;
                           });
                           Navigator.pop(sheetContext);
+                          if (periodChanged && !showingReturns) {
+                            _reloadInvoicePeriod();
+                          }
                         },
                         child: Text(context.tr('Apply filters')),
                       ),
