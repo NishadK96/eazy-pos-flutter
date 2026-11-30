@@ -64,6 +64,9 @@ extension LocalizationBuildContext on BuildContext {
 }
 
 const Map<String, String> _ar = {
+  'Save and print': 'حفظ وطباعة',
+  'Quotation saved. Printing did not complete.': 'تم حفظ عرض السعر، لكن الطباعة لم تكتمل.',
+  'Open the quotation list to print the saved quotation.': 'افتح قائمة عروض الأسعار لطباعة العرض المحفوظ.',
   'Counts and filters apply to the current page.':
       'الأعداد وعوامل التصفية تخص الصفحة الحالية.',
   'Unable to load stock. Use Refresh to try again.':

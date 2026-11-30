@@ -7704,84 +7704,94 @@ class _CurrentOrder extends ConsumerWidget {
               onPressed: () => Navigator.pop(dialogContext),
               child: Text(context.tr('Cancel')),
             ),
-            FilledButton.icon(
-              onPressed: () {
-                final advance = _quotationAdvanceMinor(advanceAmount.text);
-                bool invalidDate(TextEditingController controller) {
-                  final value = controller.text.trim();
-                  return value.isNotEmpty &&
-                      (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value) ||
-                          DateTime.tryParse(value) == null);
-                }
+            for (final printAfterSave in [false, true])
+              FilledButton.icon(
+                onPressed: () {
+                  final advance = _quotationAdvanceMinor(advanceAmount.text);
+                  bool invalidDate(TextEditingController controller) {
+                    final value = controller.text.trim();
+                    return value.isNotEmpty &&
+                        (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value) ||
+                            DateTime.tryParse(value) == null);
+                  }
 
-                if ([validity, delivery, invoice].any(invalidDate)) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        context.tr('Enter quotation dates as YYYY-MM-DD.'),
-                      ),
-                    ),
-                  );
-                  return;
-                }
-                if (attention.text.trim().length > 255 ||
-                    vehicle.text.trim().length > 100) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        context.tr('Attention or vehicle number is too long.'),
-                      ),
-                    ),
-                  );
-                  return;
-                }
-                if (advanceAmount.text.trim().isNotEmpty &&
-                    (advance == null || advance <= 0 || advance > total)) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        context.tr(
-                          'Enter an advance amount no greater than the quotation total.',
+                  if ([validity, delivery, invoice].any(invalidDate)) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          context.tr('Enter quotation dates as YYYY-MM-DD.'),
                         ),
                       ),
-                    ),
-                  );
-                  return;
-                }
-                if (advanceAmount.text.trim().isNotEmpty &&
-                    (advanceMethod == null || (advanceAccount ?? 0) <= 0)) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        context.tr(
-                          'Choose a valid payment account for the advance.',
+                    );
+                    return;
+                  }
+                  if (attention.text.trim().length > 255 ||
+                      vehicle.text.trim().length > 100) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          context.tr(
+                            'Attention or vehicle number is too long.',
+                          ),
                         ),
                       ),
-                    ),
-                  );
-                  return;
-                }
-                Navigator.pop(dialogContext, {
-                  'validity': validity.text.trim(),
-                  'delivery': delivery.text.trim(),
-                  'invoice': invoice.text.trim(),
-                  'attention': attention.text.trim(),
-                  'terms': terms.text.trim(),
-                  'vehicle': vehicle.text.trim(),
-                  'advancePayment': informationalAdvance.text.trim(),
-                  'advanceAmount': advance == null
-                      ? ''
-                      : (advance / 100).toStringAsFixed(2),
-                  'advanceMethod': advanceMethod?.code ?? '',
-                  'advanceAccount': advanceAccount?.toString() ?? '',
-                  'taxCategory': taxCategory ?? '',
-                  'taxReasonCode': taxReasonCode.text.trim(),
-                  'taxReason': taxReason.text.trim(),
-                });
-              },
-              icon: const Icon(Icons.check_rounded),
-              label: Text(context.tr('Save quotation')),
-            ),
+                    );
+                    return;
+                  }
+                  if (advanceAmount.text.trim().isNotEmpty &&
+                      (advance == null || advance <= 0 || advance > total)) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          context.tr(
+                            'Enter an advance amount no greater than the quotation total.',
+                          ),
+                        ),
+                      ),
+                    );
+                    return;
+                  }
+                  if (advanceAmount.text.trim().isNotEmpty &&
+                      (advanceMethod == null || (advanceAccount ?? 0) <= 0)) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          context.tr(
+                            'Choose a valid payment account for the advance.',
+                          ),
+                        ),
+                      ),
+                    );
+                    return;
+                  }
+                  Navigator.pop(dialogContext, {
+                    'print': printAfterSave ? 'yes' : 'no',
+                    'validity': validity.text.trim(),
+                    'delivery': delivery.text.trim(),
+                    'invoice': invoice.text.trim(),
+                    'attention': attention.text.trim(),
+                    'terms': terms.text.trim(),
+                    'vehicle': vehicle.text.trim(),
+                    'advancePayment': informationalAdvance.text.trim(),
+                    'advanceAmount': advance == null
+                        ? ''
+                        : (advance / 100).toStringAsFixed(2),
+                    'advanceMethod': advanceMethod?.code ?? '',
+                    'advanceAccount': advanceAccount?.toString() ?? '',
+                    'taxCategory': taxCategory ?? '',
+                    'taxReasonCode': taxReasonCode.text.trim(),
+                    'taxReason': taxReason.text.trim(),
+                  });
+                },
+                icon: Icon(
+                  printAfterSave ? Icons.print_outlined : Icons.check_rounded,
+                ),
+                label: Text(
+                  context.tr(
+                    printAfterSave ? 'Save and print' : 'Save quotation',
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -7801,7 +7811,7 @@ class _CurrentOrder extends ConsumerWidget {
       controller.dispose();
     }
     if (values == null || !context.mounted) return null;
-    return ref
+    final saved = await ref
         .read(backendControllerProvider.notifier)
         .saveQuotation(
           draft: draft,
@@ -7824,6 +7834,39 @@ class _CurrentOrder extends ConsumerWidget {
                   reason: values['taxReason'],
                 ),
         );
+    if (values['print'] != 'yes' || !context.mounted) return saved;
+    try {
+      final printers = ref.read(printerControllerProvider).selectedPrinters;
+      final file = await ref
+          .read(invoiceLayoutControllerProvider.notifier)
+          .quotationPdf(saved.id);
+      final printed = await PrinterDocumentService.printPdfBytes(
+        file.bytes,
+        name: file.fileName,
+        printers: printers,
+      );
+      if (!printed) throw StateError('Printing did not complete.');
+    } catch (error) {
+      if (context.mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Quotation saved. Printing did not complete.'),
+            content: Text(
+              '${saved.invoiceNo}\n$error\n\n'
+              '${dialogContext.tr('Open the quotation list to print the saved quotation.')}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Close'),
+              ),
+            ],
+          ),
+        );
+      }
+    }
+    return saved;
   }
 
   Future<void> _applyCustomerAdvance(
