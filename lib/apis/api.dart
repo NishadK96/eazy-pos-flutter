@@ -3067,6 +3067,25 @@ class Api {
     return _requireObject(response, '$report report');
   }
 
+  Future<({int total, int invoices})> salesHistorySummary(
+    String accessToken, {
+    String? startDate,
+    String? endDate,
+  }) async {
+    final payload = await report(accessToken, 'sales', {
+      'per_page': '1',
+      if (startDate != null) 'start_date': startDate,
+      if (endDate != null) 'end_date': endDate,
+    });
+    final summary = _map(payload['summary']);
+    final invoices = int.tryParse('${summary['row_count']}');
+    final amount = double.tryParse('${summary['final_total']}');
+    if (invoices == null || amount == null || !amount.isFinite) {
+      throw const ApiException('Invalid sales summary response.');
+    }
+    return (total: _money(summary['final_total']), invoices: invoices);
+  }
+
   Future<List<Sale>> sales(
     String accessToken,
     List<Product> products,

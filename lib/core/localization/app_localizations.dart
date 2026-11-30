@@ -1688,6 +1688,9 @@ const Map<String, String> _ar = {
   'Subscription disabled': 'الاشتراك معطّل',
   'Subscription enabled': 'الاشتراك مفعّل',
   'Sync start not configured': 'بداية المزامنة غير مُعدّة',
+  'Totals cover the selected period. Search, table filters and export apply to the current page.':
+      'تشمل الإجماليات الفترة المحددة. يقتصر البحث والتصفية والتصدير على الصفحة الحالية.',
+  'Customers on this page': 'العملاء في هذه الصفحة',
   'Total invoices': 'إجمالي الفواتير',
   'Transaction date': 'تاريخ المعاملة',
   'Unavailable': 'غير متاح',

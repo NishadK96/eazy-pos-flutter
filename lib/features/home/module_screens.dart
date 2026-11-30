@@ -3947,6 +3947,13 @@ class _CustomerFormSectionTitle extends StatelessWidget {
   );
 }
 
+final _salesHistorySummaryProvider = FutureProvider.autoDispose
+    .family<({int total, int invoices}), ({String? start, String? end})>(
+      (ref, dates) => ref
+          .read(backendControllerProvider.notifier)
+          .loadSalesHistorySummary(startDate: dates.start, endDate: dates.end),
+    );
+
 class SalesScreen extends ConsumerStatefulWidget {
   const SalesScreen({super.key});
   @override
@@ -4012,6 +4019,20 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
     if (showingReturns) return _buildReturnsPage(context, mobile);
     final now = DateTime.now();
     final range = _periodRange(now);
+    final dateFormat = DateFormat('yyyy-MM-dd', 'en');
+    final summaryProvider = _salesHistorySummaryProvider((
+      start: period == 'All sales' ? null : dateFormat.format(range.start),
+      end: period == 'All sales'
+          ? null
+          : dateFormat.format(
+              DateTime(range.end.year, range.end.month, range.end.day - 1),
+            ),
+    ));
+    final summaryState = ref.watch(summaryProvider);
+    final summary = summaryState.asData?.value;
+    final summaryPlaceholder = context.tr(
+      summaryState.isLoading ? 'Loading…' : 'Unavailable',
+    );
     final normalizedQuery = query.trim().toLowerCase();
     final sales =
         (_invoicePage ??
@@ -4068,9 +4089,10 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
             .where((product) => product.stock <= product.minimumStock)
             .toList()
           ..sort((a, b) => a.stock.compareTo(b.stock));
-    final total = sales.fold<int>(0, (sum, sale) => sum + sale.total);
     final customers = sales.map((sale) => sale.customer.id).toSet().length;
-    final average = sales.isEmpty ? 0 : total ~/ sales.length;
+    final average = summary == null || summary.invoices == 0
+        ? 0
+        : summary.total ~/ summary.invoices;
     final visibleSales = sales;
 
     return PagePad(
@@ -4079,11 +4101,13 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Expanded(
+              Expanded(
                 child: PageTitle(
                   'Sales history',
                   subtitle:
-                      'Search, filters, totals and export apply to the current invoice page.',
+                      context.tr(
+                    'Totals cover the selected period. Search, table filters and export apply to the current page.',
+                  ),
                 ),
               ),
               PopupMenuButton<String>(
@@ -4104,7 +4128,12 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
               const SizedBox(width: 8),
               IconButton.outlined(
                 tooltip: 'Refresh sales',
-                onPressed: loadingSales ? null : _refreshSales,
+                onPressed: loadingSales
+                    ? null
+                    : () {
+                        ref.invalidate(summaryProvider);
+                        _refreshSales();
+                      },
                 icon: loadingSales
                     ? const SizedBox.square(
                         dimension: 18,
@@ -4246,20 +4275,20 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
               children: [
                 _SalesSummaryCard(
                   label: 'Total sales',
-                  value: money(total),
+                  value: summary == null ? summaryPlaceholder : money(summary.total),
                   icon: Icons.trending_up,
                   tint: const Color(0xFFE0F6DF),
                   iconColor: const Color(0xFF159447),
                 ),
                 _SalesSummaryCard(
                   label: 'Total invoices',
-                  value: sales.length.toString(),
+                  value: summary?.invoices.toString() ?? summaryPlaceholder,
                   icon: Icons.receipt_long_outlined,
                   tint: const Color(0xFFE7EEFF),
                   iconColor: const Color(0xFF2867E8),
                 ),
                 _SalesSummaryCard(
-                  label: 'Total customers',
+                  label: 'Customers on this page',
                   value: customers.toString(),
                   icon: Icons.people_alt_outlined,
                   tint: const Color(0xFFF1E4FF),
@@ -4267,7 +4296,7 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
                 ),
                 _SalesSummaryCard(
                   label: 'Average order value',
-                  value: money(average),
+                  value: summary == null ? summaryPlaceholder : money(average),
                   icon: Icons.monetization_on_outlined,
                   tint: const Color(0xFFFFEDD9),
                   iconColor: const Color(0xFFE97513),

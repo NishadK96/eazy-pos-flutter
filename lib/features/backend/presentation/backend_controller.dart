@@ -228,6 +228,15 @@ class BackendController extends AsyncNotifier<void> {
   Future<List<Customer>> lookupCustomers(String query) async =>
       ref.read(apiProvider).searchCustomers(await _token(), query: query);
 
+  Future<({int total, int invoices})> loadSalesHistorySummary({
+    String? startDate,
+    String? endDate,
+  }) async => ref.read(apiProvider).salesHistorySummary(
+    await _token(),
+    startDate: startDate,
+    endDate: endDate,
+  );
+
   Future<void> refreshSalesHistory() async {
     final result = await loadSalesPage(1, 25);
     _mergeSalesHistory(result.items);

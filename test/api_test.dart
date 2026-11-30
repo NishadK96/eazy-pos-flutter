@@ -2555,6 +2555,32 @@ void main() {
     expect((result['summary'] as Map)['final_total'], 1200);
   });
 
+  test('sales history uses the period summary across invoice pages', () async {
+    final api = Api(
+      client: MockClient((request) async {
+        expect(request.url.path, '/connector/api/reports/sales');
+        expect(request.url.queryParameters, {
+          'per_page': '1',
+          'start_date': '2026-11-01',
+          'end_date': '2026-11-30',
+        });
+        return http.Response(
+          '{"data":[{"final_total":"42.00"}],'
+          '"summary":{"row_count":27,"final_total":"1234.56"}}',
+          200,
+        );
+      }),
+    );
+
+    final summary = await api.salesHistorySummary(
+      'token',
+      startDate: '2026-11-01',
+      endDate: '2026-11-30',
+    );
+
+    expect(summary, (total: 123456, invoices: 27));
+  });
+
   test('voucher list preserves decimal strings and pagination', () async {
     final api = Api(
       client: MockClient((request) async {
