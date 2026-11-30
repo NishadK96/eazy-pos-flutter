@@ -12,6 +12,9 @@ class CustomerAdvance {
   final int id;
   final String reference, amount, remaining, zatcaStatus;
 
+  bool get isZatcaSuccessful =>
+      const {'accepted', 'success'}.contains(zatcaStatus.trim().toLowerCase());
+
   int get remainingMinor => ((double.tryParse(remaining) ?? 0) * 100).round();
 }
 

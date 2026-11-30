@@ -69,8 +69,7 @@ class _QuotationComposerState extends ConsumerState<QuotationComposer> {
             '${context.tr('Quotation saved')} ${saved.invoiceNo}'
             '${advance == null ? '' : '\n${context.tr('Amount received')}: ${money(received)} • ${context.tr('Balance after advance')}: ${money(draft.cartTotal - received)}\n${advance.reference} • ZATCA ${advance.zatcaStatus}'}',
           ),
-          action:
-              advance != null && advance.zatcaStatus.toLowerCase() != 'accepted'
+          action: advance != null && !advance.isZatcaSuccessful
               ? SnackBarAction(
                   label: context.tr('Retry ZATCA'),
                   onPressed: () async {

@@ -2816,8 +2816,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 : '${context.tr('Quotation saved')} ${created.invoiceNo} • '
                       '${advance.reference} • ZATCA ${advance.zatcaStatus}',
           ),
-          action:
-              advance != null && advance.zatcaStatus.toLowerCase() != 'accepted'
+          action: advance != null && !advance.isZatcaSuccessful
               ? SnackBarAction(
                   label: context.tr('Retry ZATCA'),
                   onPressed: () async {
@@ -6439,9 +6438,7 @@ class _CurrentOrder extends ConsumerWidget {
                               : '${context.tr('Quotation saved')} ${created.invoiceNo} • '
                                     '${advance.reference} • ZATCA ${advance.zatcaStatus}',
                         ),
-                        action:
-                            advance != null &&
-                                advance.zatcaStatus.toLowerCase() != 'accepted'
+                        action: advance != null && !advance.isZatcaSuccessful
                             ? SnackBarAction(
                                 label: context.tr('Retry ZATCA'),
                                 onPressed: () async {
