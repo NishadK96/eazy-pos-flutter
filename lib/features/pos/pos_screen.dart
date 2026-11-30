@@ -2807,6 +2807,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       final advance = created.customerAdvance;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
+          persist: false,
+          showCloseIcon: true,
+          duration: const Duration(seconds: 12),
           content: Text(
             advance == null
                 ? '${context.tr('Quotation saved')} ${created.invoiceNo}'
@@ -6427,6 +6430,9 @@ class _CurrentOrder extends ConsumerWidget {
                     final advance = created.customerAdvance;
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
+                        persist: false,
+                        showCloseIcon: true,
+                        duration: const Duration(seconds: 12),
                         content: Text(
                           advance == null
                               ? '${context.tr('Quotation saved')} ${created.invoiceNo}'

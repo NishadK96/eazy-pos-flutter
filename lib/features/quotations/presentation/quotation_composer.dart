@@ -62,6 +62,9 @@ class _QuotationComposerState extends ConsumerState<QuotationComposer> {
       final router = GoRouter.of(context);
       messenger.showSnackBar(
         SnackBar(
+          persist: false,
+          showCloseIcon: true,
+          duration: const Duration(seconds: 12),
           content: Text(
             '${context.tr('Quotation saved')} ${saved.invoiceNo}'
             '${advance == null ? '' : '\n${context.tr('Amount received')}: ${money(received)} • ${context.tr('Balance after advance')}: ${money(draft.cartTotal - received)}\n${advance.reference} • ZATCA ${advance.zatcaStatus}'}',
