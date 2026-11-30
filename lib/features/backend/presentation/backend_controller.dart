@@ -539,7 +539,7 @@ class BackendController extends AsyncNotifier<void> {
       );
     }
     final quotationLocation = locationId ?? state.locations.first.id;
-    if (advance != null && (advance.accountId ?? 0) <= 0) {
+    if (advance != null && (advance.accountId ?? 1) <= 0) {
       throw const ApiException('Choose a receiving account for the advance.');
     }
     final token = await _token();

@@ -934,6 +934,13 @@ const Map<String, String> _ar = {
   'Walk-In Customer': 'عميل نقدي',
   'Search or add customer': 'ابحث عن عميل أو أضف عميلاً',
   'Credit': 'آجل',
+  'Not required': 'غير مطلوب',
+  'Automatic': 'تلقائي',
+  'Receiving account': 'حساب الاستلام',
+  'Branch default account': 'الحساب الافتراضي للفرع',
+  'The ERP will select the receiving account automatically.':
+      'سيختار النظام حساب الاستلام تلقائياً.',
+  'Choose a payment method for the advance.': 'اختر طريقة دفع للدفعة المقدمة.',
   'Automatic invoice routing': 'التوجيه التلقائي للفواتير',
   'Copies': 'النسخ',
   'ERP layout': 'تنسيق ERP',

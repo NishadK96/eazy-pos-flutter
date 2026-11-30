@@ -2858,9 +2858,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
             advance == null
                 ? '${context.tr('Quotation saved')} ${created.invoiceNo}'
                 : '${context.tr('Quotation saved')} ${created.invoiceNo} • '
-                      '${advance.reference} • ZATCA ${advance.zatcaStatus}',
+                      '${advance.reference} • ZATCA ${advance.isZatcaRequired ? advance.zatcaStatus : context.tr('Not required')}',
           ),
-          action: advance != null && !advance.isZatcaSuccessful
+          action: advance != null && advance.canRetryZatca
               ? SnackBarAction(
                   label: context.tr('Retry ZATCA'),
                   onPressed: () async {
@@ -6480,9 +6480,9 @@ class _CurrentOrder extends ConsumerWidget {
                           advance == null
                               ? '${context.tr('Quotation saved')} ${created.invoiceNo}'
                               : '${context.tr('Quotation saved')} ${created.invoiceNo} • '
-                                    '${advance.reference} • ZATCA ${advance.zatcaStatus}',
+                                    '${advance.reference} • ZATCA ${advance.isZatcaRequired ? advance.zatcaStatus : context.tr('Not required')}',
                         ),
-                        action: advance != null && !advance.isZatcaSuccessful
+                        action: advance != null && advance.canRetryZatca
                             ? SnackBarAction(
                                 label: context.tr('Retry ZATCA'),
                                 onPressed: () async {
@@ -7323,7 +7323,7 @@ class _CurrentOrder extends ConsumerWidget {
           advanceMethod =
               methods.where((method) => method.code == 'cash').firstOrNull ??
               methods.firstOrNull;
-          advanceAccount = advanceMethod?.defaultAccountId;
+          advanceAccount = null;
           loadingAccounts = false;
         });
       } catch (error) {
@@ -7626,23 +7626,29 @@ class _CurrentOrder extends ConsumerWidget {
                             ],
                             onChanged: (value) => setDialogState(() {
                               advanceMethod = value;
-                              advanceAccount = value?.defaultAccountId;
+                              advanceAccount = null;
                             }),
                           ),
                         if (advanceAmount.text.trim().isNotEmpty)
                           if (advanceMethod case final method?) ...[
                             const SizedBox(height: 12),
                             if (method.accounts.isEmpty &&
-                                advanceAccount == null)
-                              const Text(
-                                'No receiving accounts are configured for this payment method.',
+                                method.defaultAccountId == null)
+                              Text(
+                                context.tr(
+                                  'The ERP will select the receiving account automatically.',
+                                ),
                               )
                             else
                               DropdownButtonFormField<int>(
                                 key: ValueKey(method.code),
-                                initialValue: advanceAccount,
+                                initialValue: advanceAccount ?? 0,
                                 isExpanded: true,
                                 items: [
+                                  DropdownMenuItem(
+                                    value: 0,
+                                    child: Text(context.tr('Automatic')),
+                                  ),
                                   for (final account in method.accounts.entries)
                                     DropdownMenuItem(
                                       value: account.key,
@@ -7655,13 +7661,14 @@ class _CurrentOrder extends ConsumerWidget {
                                       when !method.accounts.containsKey(id))
                                     DropdownMenuItem(
                                       value: id,
-                                      child: const Text(
-                                        'Branch default account',
+                                      child: Text(
+                                        context.tr('Branch default account'),
                                       ),
                                     ),
                                 ],
-                                onChanged: (id) =>
-                                    setDialogState(() => advanceAccount = id),
+                                onChanged: (id) => setDialogState(
+                                  () => advanceAccount = id == 0 ? null : id,
+                                ),
                                 decoration: InputDecoration(
                                   labelText: context.tr('Receiving account'),
                                   prefixIcon: const Icon(
@@ -7799,12 +7806,12 @@ class _CurrentOrder extends ConsumerWidget {
                     return;
                   }
                   if (advanceAmount.text.trim().isNotEmpty &&
-                      (advanceMethod == null || (advanceAccount ?? 0) <= 0)) {
+                      advanceMethod == null) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
                           context.tr(
-                            'Choose a valid payment account for the advance.',
+                            'Choose a payment method for the advance.',
                           ),
                         ),
                       ),

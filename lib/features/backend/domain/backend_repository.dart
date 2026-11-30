@@ -15,6 +15,11 @@ class CustomerAdvance {
   bool get isZatcaSuccessful =>
       const {'accepted', 'success'}.contains(zatcaStatus.trim().toLowerCase());
 
+  bool get isZatcaRequired =>
+      zatcaStatus.trim().toLowerCase() != 'not_required';
+
+  bool get canRetryZatca => isZatcaRequired && !isZatcaSuccessful;
+
   int get remainingMinor => ((double.tryParse(remaining) ?? 0) * 100).round();
 }
 

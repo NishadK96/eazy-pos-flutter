@@ -2721,50 +2721,55 @@ void main() {
     },
   );
 
-  test('quotation advance is sent without ordinary payments', () async {
-    late Map<String, dynamic> sale;
-    final api = Api(
-      client: MockClient((request) async {
-        sale = ((jsonDecode(request.body) as Map)['sells'] as List).single;
-        return http.Response(
-          '{"data":[{"transaction_id":9,"invoice_no":"Q-9",'
-          '"customer_advance":{"id":4,"reference":"AR-4",'
-          '"amount":"115.00","remaining":"115.00",'
-          '"zatca_status":"pending"}}]}',
-          201,
+  for (final accountId in <int?>[null, 14]) {
+    test(
+      'quotation advance with account $accountId is sent without ordinary payments',
+      () async {
+        late Map<String, dynamic> sale;
+        final api = Api(
+          client: MockClient((request) async {
+            sale = ((jsonDecode(request.body) as Map)['sells'] as List).single;
+            return http.Response(
+              '{"data":[{"transaction_id":9,"invoice_no":"Q-9",'
+              '"customer_advance":{"id":4,"reference":"AR-4",'
+              '"amount":"115.00","remaining":"115.00",'
+              '"zatca_status":"pending"}}]}',
+              201,
+            );
+          }),
         );
-      }),
-    );
 
-    final result = await api.createSale(
-      accessToken: 'token',
-      locationId: '1',
-      customer: const Customer(id: '2', name: 'Customer'),
-      lines: const [CartLine(product: _product, quantity: 1)],
-      total: 1250,
-      grossDiscount: 0,
-      clientTransactionId: 'stable-quotation-id',
-      isQuotation: true,
-      quotationDeliveryDate: '2026-12-01',
-      vehicleNumber: 'ABC 123',
-      quotationAdvance: const QuotationAdvanceDraft(
-        amount: '115.00',
-        method: 'cash',
-        accountId: 14,
-        category: 'S',
-      ),
-    );
+        final result = await api.createSale(
+          accessToken: 'token',
+          locationId: '1',
+          customer: const Customer(id: '2', name: 'Customer'),
+          lines: const [CartLine(product: _product, quantity: 1)],
+          total: 1250,
+          grossDiscount: 0,
+          clientTransactionId: 'stable-quotation-id',
+          isQuotation: true,
+          quotationDeliveryDate: '2026-12-01',
+          vehicleNumber: 'ABC 123',
+          quotationAdvance: QuotationAdvanceDraft(
+            amount: '115.00',
+            method: 'cash',
+            accountId: accountId,
+            category: 'S',
+          ),
+        );
 
-    expect(sale['client_transaction_id'], 'stable-quotation-id');
-    expect(sale.containsKey('payments'), isFalse);
-    expect(sale['quotation_advance'], {
-      'amount': '115.00',
-      'method': 'cash',
-      'account_id': 14,
-      'category': 'S',
-    });
-    expect(result['customer_advance']['reference'], 'AR-4');
-  });
+        expect(sale['client_transaction_id'], 'stable-quotation-id');
+        expect(sale.containsKey('payments'), isFalse);
+        expect(sale['quotation_advance'], {
+          'amount': '115.00',
+          'method': 'cash',
+          if (accountId != null) 'account_id': accountId,
+          'category': 'S',
+        });
+        expect(result['customer_advance']['reference'], 'AR-4');
+      },
+    );
+  }
 
   test('customer advances list preserves balances and pagination', () async {
     final api = Api(

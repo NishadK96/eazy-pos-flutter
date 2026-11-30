@@ -40,9 +40,9 @@ class EazyErpBackendRepository implements BackendRepository {
   Future<List<Category>> categories(String accessToken) =>
       _api.categories(accessToken);
 
-  Future<List<Category>> _startupCategories(String token) async {
+  Future<T> _retryStartupLookup<T>(Future<T> Function() load) async {
     try {
-      return await categories(token);
+      return await load();
     } catch (error) {
       final retryable =
           error is http.ClientException ||
@@ -51,7 +51,7 @@ class EazyErpBackendRepository implements BackendRepository {
               const {502, 503, 504}.contains(error.statusCode);
       if (!retryable) rethrow;
       await Future<void>.delayed(const Duration(milliseconds: 500));
-      return categories(token);
+      return load();
     }
   }
 
@@ -166,14 +166,23 @@ class EazyErpBackendRepository implements BackendRepository {
     }
 
     final results = await Future.wait<Object>([
-      loadStep('categories', () => _startupCategories(accessToken)),
+      loadStep(
+        'categories',
+        () => _retryStartupLookup(() => categories(accessToken)),
+      ),
       loadStep('locations', () => _api.locations(accessToken)),
-      loadStep('payment options', () => _api.paymentOptions(accessToken)),
+      loadStep(
+        'payment options',
+        () => _retryStartupLookup(() => _api.paymentOptions(accessToken)),
+      ),
       loadStep('business details', () => _api.businessDetails(accessToken)),
       loadStep('user profile', () => _api.loggedInUser(accessToken)),
       loadStep('units', () => _api.units(accessToken)),
       loadStep('taxes', () => _optionalTaxes(accessToken)),
-      loadStep('brands', () => _api.brands(accessToken)),
+      loadStep(
+        'brands',
+        () => _retryStartupLookup(() => _api.brands(accessToken)),
+      ),
       if (cachedProducts != null)
         Future.value(cachedProducts)
       else
