@@ -25,6 +25,9 @@ class AuthController extends AsyncNotifier<String?> {
   Future<String>? _refreshInFlight;
   String? _activeSessionId;
 
+  Future<String?> catalogSessionId() async =>
+      kIsWeb ? _activeSessionId : await _sessions.activeSessionId();
+
   @override
   Future<String?> build() async {
     ref.read(apiProvider).setAccessTokenRefresher(refreshAccessToken);

@@ -488,6 +488,9 @@ class AppStore extends Notifier<AppState> {
     allowOverselling: allowOverselling,
   );
 
+  void replaceOnlineCatalog(List<Product> products, List<Customer> customers) =>
+      state = state.copyWith(products: products, customers: customers);
+
   void replaceRemoteData({
     required List<Product> products,
     required List<Category> categories,

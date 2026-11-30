@@ -620,30 +620,38 @@ class Api {
     return CashRegisterSummary.fromJson(_map(payload['summary']));
   }
 
-  Future<List<Product>> products(String accessToken) async {
+  Future<List<Map<String, dynamic>>> productCatalogRows(String accessToken) {
     final uri = Uri.parse(
       ApiEndPoints.productsUrl,
     ).replace(queryParameters: const {'per_page': '-1'});
-    final response = await _client
-        .get(
-          uri,
-          headers: {
-            'Accept': 'application/json',
-            'Authorization': 'Bearer $accessToken',
-          },
-        )
-        .timeout(const Duration(seconds: 20));
-    if (response.statusCode != 200) {
-      throw ApiException('Unable to load products (${response.statusCode}).');
-    }
-    final payload = _decode(response.body);
-    final data = payload['data'];
-    if (data is! List) throw const ApiException('Invalid product response.');
-    return data
-        .whereType<Map<String, dynamic>>()
-        .map(_productFromJson)
-        .toList(growable: false);
+    return _getDataList(uri, accessToken, 'products');
   }
+
+  List<Product> decodeCatalogProducts(List<Map<String, dynamic>> rows) =>
+      rows.map(_productFromJson).toList(growable: false);
+
+  Future<List<Product>> products(String accessToken) async =>
+      decodeCatalogProducts(await productCatalogRows(accessToken));
+
+  Future<List<Product>> searchProducts(
+    String token, {
+    String query = '',
+    int page = 1,
+    bool skuOnly = false,
+  }) async => decodeCatalogProducts(
+    await _getDataList(
+      Uri.parse(ApiEndPoints.productsUrl).replace(
+        queryParameters: {
+          'page': '$page',
+          'per_page': '25',
+          if (query.isNotEmpty && !skuOnly) 'name': query,
+          if (query.isNotEmpty) 'sku': query,
+        },
+      ),
+      token,
+      'products',
+    ),
+  );
 
   Future<Map<String, dynamic>> offlineBootstrap({
     required String accessToken,
@@ -1042,9 +1050,12 @@ class Api {
         .get(uri, headers: _authorizedHeaders(accessToken))
         .timeout(const Duration(seconds: 20));
     if (response.statusCode != 200) {
-      throw ApiException('Unable to load categories (${response.statusCode}).');
+      throw ApiException(
+        'Unable to load categories (${response.statusCode}).',
+        statusCode: response.statusCode,
+      );
     }
-    final data = _decode(response.body)['data'];
+    final data = _requireObject(response, 'categories')['data'];
     if (data is! List) throw const ApiException('Invalid category response.');
     Category mapCategory(Map<String, dynamic> item) => Category(
       id: item['id'].toString(),
@@ -1203,13 +1214,41 @@ class Api {
     _requireObject(response, 'catalog operation');
   }
 
-  Future<List<Customer>> customers(String accessToken) async {
+  Future<List<Map<String, dynamic>>> customerCatalogRows(String accessToken) {
     final uri = Uri.parse(
       ApiEndPoints.customersUrl,
     ).replace(queryParameters: const {'type': 'customer', 'per_page': '-1'});
-    final data = await _getDataList(uri, accessToken, 'customers');
-    return data.map(_customerFromJson).toList(growable: false);
+    return _getDataList(uri, accessToken, 'customers');
   }
+
+  List<Customer> decodeCatalogCustomers(List<Map<String, dynamic>> rows) =>
+      rows.map(_customerFromJson).toList(growable: false);
+
+  Future<List<Customer>> customers(String accessToken) async =>
+      decodeCatalogCustomers(await customerCatalogRows(accessToken));
+
+  Future<List<Customer>> searchCustomers(
+    String token, {
+    String query = '',
+    int page = 1,
+  }) async => decodeCatalogCustomers(
+    await _getDataList(
+      Uri.parse(ApiEndPoints.customersUrl).replace(
+        queryParameters: {
+          'type': 'customer',
+          'page': '$page',
+          'per_page': '25',
+          if (query.isNotEmpty) ...{
+            'name': query,
+            'biz_name': query,
+            'mobile_num': query,
+          },
+        },
+      ),
+      token,
+      'customers',
+    ),
+  );
 
   Future<Customer> customerDetail(String accessToken, String id) async {
     final response = await _client
@@ -3034,20 +3073,57 @@ class Api {
     List<Customer> customers, {
     String? status,
     String? subStatus,
+  }) async => (await salesPage(
+    accessToken,
+    products,
+    customers,
+    status: status ?? 'final',
+    subStatus: subStatus,
+  )).items;
+
+  Future<({List<Sale> items, int lastPage, int total})> salesPage(
+    String accessToken,
+    List<Product> products,
+    List<Customer> customers, {
+    String status = 'final',
+    String? subStatus,
+    int page = 1,
+    int perPage = 25,
   }) async {
     final uri = Uri.parse(ApiEndPoints.salesUrl).replace(
       queryParameters: {
-        'per_page': '-1',
-        if (status != null && status.isNotEmpty) 'status': status,
+        'per_page': '$perPage',
+        'page': '$page',
+        'status': status,
+        'order_by_date': 'desc',
         if (subStatus != null && subStatus.isNotEmpty) 'sub_status': subStatus,
       },
     );
-    final data = await _getDataList(uri, accessToken, 'sales');
+    final response = await _client
+        .get(uri, headers: _authorizedHeaders(accessToken))
+        .timeout(const Duration(seconds: 20));
+    final payload = _requireObject(response, 'sales');
+    final data = payload['data'];
+    if (data is! List) throw const ApiException('Invalid sales response.');
+    final meta = _map(payload['meta']);
     final productById = {for (final item in products) item.id: item};
     final customerById = {for (final item in customers) item.id: item};
-    return data
+    final items = data
+        .whereType<Map<String, dynamic>>()
         .map((item) => _saleFromJson(item, productById, customerById))
+        .where(
+          (sale) =>
+              status != 'final' ||
+              (sale.status == 'final' && !sale.isQuotation),
+        )
         .toList(growable: false);
+    return (
+      items: items,
+      lastPage:
+          int.tryParse('${meta['last_page']}') ??
+          (_map(payload['links'])['next'] == null ? page : page + 1),
+      total: int.tryParse('${meta['total']}') ?? items.length,
+    );
   }
 
   Future<List<Sale>> quotations(
@@ -4643,7 +4719,9 @@ class Api {
     do {
       final response = await _client
           .get(
-            uri.replace(queryParameters: {'page': '$page'}),
+            uri.replace(
+              queryParameters: {...uri.queryParameters, 'page': '$page'},
+            ),
             headers: _authorizedHeaders(accessToken),
           )
           .timeout(const Duration(seconds: 20));
@@ -4651,8 +4729,11 @@ class Api {
       final data = json['data'];
       if (data is! List) throw ApiException('Invalid $resource response.');
       items.addAll(data.whereType<Map<String, dynamic>>());
-      lastPage =
-          int.tryParse(_map(json['meta'])['last_page']?.toString() ?? '') ?? 1;
+      final links = _map(json['links']);
+      lastPage = links.containsKey('next')
+          ? (links['next'] == null ? page : page + 1)
+          : int.tryParse(_map(json['meta'])['last_page']?.toString() ?? '') ??
+                page;
       page++;
     } while (page <= lastPage);
     return items;

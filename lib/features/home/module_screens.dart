@@ -99,6 +99,7 @@ class DashboardScreen extends ConsumerWidget {
         children: [
           _DashboardHero(state: state, posRoute: posMode?.route ?? '/settings'),
           const SizedBox(height: 16),
+          const Text('Sales figures and charts are based on recent invoices.'),
           LayoutBuilder(
             builder: (context, constraints) => GridView.count(
               shrinkWrap: true,
@@ -3968,6 +3969,9 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
   String? printingReturnId;
   bool loadingSales = false;
   String? salesLoadError;
+  List<Sale>? _invoicePage;
+  int _serverPage = 1;
+  int _lastServerPage = 1;
 
   @override
   void initState() {
@@ -3975,14 +3979,25 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _refreshSales());
   }
 
-  Future<void> _refreshSales() async {
-    if (loadingSales) return;
+  Future<void> _refreshSales({int? targetPage, int? pageSize}) async {
+    if (!mounted || loadingSales) return;
+    final requestedPage = targetPage ?? _serverPage;
+    final requestedSize = pageSize ?? rowsPerPage;
     setState(() {
       loadingSales = true;
       salesLoadError = null;
     });
     try {
-      await ref.read(backendControllerProvider.notifier).refreshSalesHistory();
+      final result = await ref
+          .read(backendControllerProvider.notifier)
+          .loadSalesPage(requestedPage, requestedSize);
+      if (!mounted) return;
+      setState(() {
+        _invoicePage = result.items;
+        _serverPage = requestedPage;
+        _lastServerPage = result.lastPage;
+        rowsPerPage = requestedSize;
+      });
     } catch (error) {
       if (mounted) setState(() => salesLoadError = error.toString());
     } finally {
@@ -3998,34 +4013,46 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
     final now = DateTime.now();
     final range = _periodRange(now);
     final normalizedQuery = query.trim().toLowerCase();
-    final sales = state.sales.where((sale) {
-      final inRange =
-          !sale.createdAt.isBefore(range.start) &&
-          sale.createdAt.isBefore(range.end);
-      final matchesQuery =
-          normalizedQuery.isEmpty ||
-          sale.invoiceNo.toLowerCase().contains(normalizedQuery) ||
-          sale.customer.name.toLowerCase().contains(normalizedQuery) ||
-          sale.paymentMethod.toLowerCase().contains(normalizedQuery) ||
-          (sale.total / 100).toStringAsFixed(2).contains(normalizedQuery);
-      final matchesPayment =
-          paymentFilter == 'All' ||
-          sale.paymentMethod.toLowerCase() == paymentFilter.toLowerCase();
-      final matchesSync =
-          syncFilter == 'All' ||
-          sale.syncStatus.name.toLowerCase() == syncFilter.toLowerCase();
-      final matchesCustomer =
-          customerFilter == 'All' || sale.customer.id == customerFilter;
-      final matchesAmount =
-          (minimumAmount == null || sale.total >= minimumAmount!) &&
-          (maximumAmount == null || sale.total <= maximumAmount!);
-      return inRange &&
-          matchesQuery &&
-          matchesPayment &&
-          matchesSync &&
-          matchesCustomer &&
-          matchesAmount;
-    }).toList();
+    final sales =
+        (_invoicePage ??
+                state.sales
+                    .where(
+                      (sale) => !sale.isQuotation && sale.status == 'final',
+                    )
+                    .take(rowsPerPage))
+            .where((sale) {
+              final inRange =
+                  !sale.createdAt.isBefore(range.start) &&
+                  sale.createdAt.isBefore(range.end);
+              final matchesQuery =
+                  normalizedQuery.isEmpty ||
+                  sale.invoiceNo.toLowerCase().contains(normalizedQuery) ||
+                  sale.customer.name.toLowerCase().contains(normalizedQuery) ||
+                  sale.paymentMethod.toLowerCase().contains(normalizedQuery) ||
+                  (sale.total / 100)
+                      .toStringAsFixed(2)
+                      .contains(normalizedQuery);
+              final matchesPayment =
+                  paymentFilter == 'All' ||
+                  sale.paymentMethod.toLowerCase() ==
+                      paymentFilter.toLowerCase();
+              final matchesSync =
+                  syncFilter == 'All' ||
+                  sale.syncStatus.name.toLowerCase() ==
+                      syncFilter.toLowerCase();
+              final matchesCustomer =
+                  customerFilter == 'All' || sale.customer.id == customerFilter;
+              final matchesAmount =
+                  (minimumAmount == null || sale.total >= minimumAmount!) &&
+                  (maximumAmount == null || sale.total <= maximumAmount!);
+              return inRange &&
+                  matchesQuery &&
+                  matchesPayment &&
+                  matchesSync &&
+                  matchesCustomer &&
+                  matchesAmount;
+            })
+            .toList();
     switch (sortFilter) {
       case 'Oldest first':
         sales.sort((a, b) => a.createdAt.compareTo(b.createdAt));
@@ -4044,12 +4071,7 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
     final total = sales.fold<int>(0, (sum, sale) => sum + sale.total);
     final customers = sales.map((sale) => sale.customer.id).toSet().length;
     final average = sales.isEmpty ? 0 : total ~/ sales.length;
-    final pageCount = math.max(1, (sales.length / rowsPerPage).ceil());
-    if (page > pageCount) page = pageCount;
-    final visibleSales = sales
-        .skip((page - 1) * rowsPerPage)
-        .take(rowsPerPage)
-        .toList(growable: false);
+    final visibleSales = sales;
 
     return PagePad(
       child: ListView(
@@ -4060,7 +4082,8 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
               const Expanded(
                 child: PageTitle(
                   'Sales history',
-                  subtitle: 'Local and synchronized transactions.',
+                  subtitle:
+                      'Search, filters, totals and export apply to the current invoice page.',
                 ),
               ),
               PopupMenuButton<String>(
@@ -4283,14 +4306,13 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
                         ),
                     _SalesPagination(
                       total: sales.length,
-                      page: page,
-                      pageCount: pageCount,
+                      page: _serverPage,
+                      pageCount: _lastServerPage,
                       rowsPerPage: rowsPerPage,
-                      onPageChanged: (value) => setState(() => page = value),
-                      onRowsChanged: (value) => setState(() {
-                        rowsPerPage = value;
-                        page = 1;
-                      }),
+                      onPageChanged: (value) =>
+                          _refreshSales(targetPage: value),
+                      onRowsChanged: (value) =>
+                          _refreshSales(targetPage: 1, pageSize: value),
                     ),
                   ],
                 );
@@ -6541,7 +6563,7 @@ class _SalesPagination extends StatelessWidget {
           Text(
             total == 0
                 ? context.tr('No transactions')
-                : '${context.tr('Showing')} ${(page - 1) * rowsPerPage + 1}–${math.min(page * rowsPerPage, total)} ${context.tr('of')} $total',
+                : '${context.tr('Invoices on this page')}: $total',
             style: const TextStyle(color: AppColors.muted),
           ),
           Row(

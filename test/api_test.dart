@@ -12,6 +12,79 @@ import 'package:eazy_pos/features/vouchers/domain/voucher_entities.dart';
 import 'package:eazy_pos/features/backend/domain/backend_repository.dart';
 
 void main() {
+  test('POS lookup requests one filtered page per search', () async {
+    final requests = <Uri>[];
+    final api = Api(
+      client: MockClient((request) async {
+        requests.add(request.url);
+        return http.Response('{"data":[],"links":{"next":"?page=2"}}', 200);
+      }),
+    );
+    await api.searchProducts('token', query: 'coffee');
+    await api.searchProducts('token', query: '123', skuOnly: true);
+    await api.searchCustomers('token', query: 'Ali');
+    expect(requests.map((uri) => uri.queryParameters), [
+      {'page': '1', 'per_page': '25', 'name': 'coffee', 'sku': 'coffee'},
+      {'page': '1', 'per_page': '25', 'sku': '123'},
+      {
+        'type': 'customer',
+        'page': '1',
+        'per_page': '25',
+        'name': 'Ali',
+        'biz_name': 'Ali',
+        'mobile_num': 'Ali',
+      },
+    ]);
+  });
+
+  test('customer catalog refresh uses one request', () async {
+    var requests = 0;
+    final api = Api(
+      client: MockClient((request) async {
+        final query = request.url.queryParameters;
+        expect(query['type'], 'customer');
+        expect(query['per_page'], '-1');
+        expect(query['page'], isNull);
+        requests++;
+        return http.Response(
+          jsonEncode({
+            'data': [
+              {'id': '1', 'name': 'Customer 1'},
+              {'id': '2', 'name': 'Customer 2'},
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+    final customers = await api.customers('token');
+    expect(requests, 1);
+    expect(customers.map((item) => item.id), ['1', '2']);
+  });
+  test(
+    'sales history fetches only the requested finalized invoice page',
+    () async {
+      var requests = 0;
+      final api = Api(
+        client: MockClient((request) async {
+          requests++;
+          expect(request.url.queryParameters['status'], 'final');
+          expect(request.url.queryParameters['page'], '2');
+          expect(request.url.queryParameters['per_page'], '25');
+          return http.Response(
+            '{"data":[{"id":1,"status":"final","invoice_no":"INV-1"},'
+            '{"id":2,"status":"draft","is_quotation":1}],"meta":{"last_page":5}}',
+            200,
+          );
+        }),
+      );
+      final page = await api.salesPage('token', const [], const [], page: 2);
+      expect(page.items.single.invoiceNo, 'INV-1');
+      expect(page.lastPage, 5);
+      expect(requests, 1);
+    },
+  );
+
   test(
     'quotation history uses the dedicated endpoint and normalized VAT',
     () async {
@@ -1195,6 +1268,7 @@ void main() {
         expect(request.method, 'GET');
         expect(request.headers['Authorization'], 'Bearer token-123');
         expect(request.url.queryParameters['per_page'], '-1');
+        expect(request.url.queryParameters['page'], isNull);
         return http.Response(
           '''
           {"data":[{

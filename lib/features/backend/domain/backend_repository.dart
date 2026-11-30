@@ -120,7 +120,13 @@ class CreatedSale {
 }
 
 abstract interface class BackendRepository {
-  Future<BackendSnapshot> load(String accessToken);
+  Future<BackendSnapshot> load(
+    String accessToken, {
+    List<Product>? cachedProducts,
+    List<Customer>? cachedCustomers,
+    void Function(String kind, List<Map<String, dynamic>> rows)?
+    onCatalogLoaded,
+  });
 
   Future<BackendInsights> loadInsights(
     String accessToken,

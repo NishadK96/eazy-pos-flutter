@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import '../../../apis/api.dart';
 import '../../../shared/models/entities.dart';
 import '../../../core/network/api_provider.dart';
@@ -13,9 +14,14 @@ final backendRepositoryProvider = Provider<BackendRepository>(
 class StartupSyncFailure extends ApiException {
   StartupSyncFailure(this.step, this.elapsed, Object cause)
     : occurredAt = DateTime.now().toUtc(),
-      category = cause is TimeoutException
-          ? 'Timeout'
-          : cause.runtimeType.toString(),
+      category = switch (cause) {
+        TimeoutException() => 'Timeout',
+        http.ClientException() => 'Network request failed',
+        ApiException(:final statusCode) when statusCode != null =>
+          'HTTP $statusCode',
+        ApiException() || FormatException() => 'Invalid API response',
+        _ => 'Unexpected sync error',
+      },
       super(
         'Startup sync failed while loading $step.',
         statusCode: cause is ApiException ? cause.statusCode : null,
@@ -33,6 +39,21 @@ class EazyErpBackendRepository implements BackendRepository {
   @override
   Future<List<Category>> categories(String accessToken) =>
       _api.categories(accessToken);
+
+  Future<List<Category>> _startupCategories(String token) async {
+    try {
+      return await categories(token);
+    } catch (error) {
+      final retryable =
+          error is http.ClientException ||
+          error is TimeoutException ||
+          error is ApiException &&
+              const {502, 503, 504}.contains(error.statusCode);
+      if (!retryable) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      return categories(token);
+    }
+  }
 
   @override
   Future<void> createCategory({
@@ -117,7 +138,24 @@ class EazyErpBackendRepository implements BackendRepository {
   );
 
   @override
-  Future<BackendSnapshot> load(String accessToken) async {
+  Future<BackendSnapshot> load(
+    String accessToken, {
+    List<Product>? cachedProducts,
+    List<Customer>? cachedCustomers,
+    void Function(String kind, List<Map<String, dynamic>> rows)?
+    onCatalogLoaded,
+  }) async {
+    Future<List<T>> catalog<T>(
+      String kind,
+      Future<List<Map<String, dynamic>>> Function(String) fetch,
+      List<T> Function(List<Map<String, dynamic>>) decode,
+    ) async {
+      final rows = await fetch(accessToken);
+      final result = decode(rows);
+      onCatalogLoaded?.call(kind, rows);
+      return result;
+    }
+
     Future<T> loadStep<T>(String step, Future<T> Function() load) async {
       final stopwatch = Stopwatch()..start();
       try {
@@ -128,7 +166,7 @@ class EazyErpBackendRepository implements BackendRepository {
     }
 
     final results = await Future.wait<Object>([
-      loadStep('categories', () => _api.categories(accessToken)),
+      loadStep('categories', () => _startupCategories(accessToken)),
       loadStep('locations', () => _api.locations(accessToken)),
       loadStep('payment options', () => _api.paymentOptions(accessToken)),
       loadStep('business details', () => _api.businessDetails(accessToken)),
@@ -136,8 +174,28 @@ class EazyErpBackendRepository implements BackendRepository {
       loadStep('units', () => _api.units(accessToken)),
       loadStep('taxes', () => _optionalTaxes(accessToken)),
       loadStep('brands', () => _api.brands(accessToken)),
-      loadStep('products', () => _api.products(accessToken)),
-      loadStep('customers', () => _api.customers(accessToken)),
+      if (cachedProducts != null)
+        Future.value(cachedProducts)
+      else
+        loadStep(
+          'products',
+          () => catalog(
+            'products',
+            _api.productCatalogRows,
+            _api.decodeCatalogProducts,
+          ),
+        ),
+      if (cachedCustomers != null)
+        Future.value(cachedCustomers)
+      else
+        loadStep(
+          'customers',
+          () => catalog(
+            'customers',
+            _api.customerCatalogRows,
+            _api.decodeCatalogCustomers,
+          ),
+        ),
     ], eagerError: true);
     return BackendSnapshot(
       products: results[8] as List<Product>,

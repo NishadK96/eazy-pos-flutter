@@ -1693,20 +1693,37 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           focusNode: _searchFocus,
           displayStringForOption: (product) =>
               product.displayName(context.isArabic),
-          optionsBuilder: (value) {
+          optionsBuilder: (value) async {
             final query = value.text.trim().toLowerCase();
             if (query.isEmpty) return const Iterable<Product>.empty();
-            final matches = state.products
-                .where(
-                  (product) =>
-                      product.active &&
-                      (product.name.toLowerCase().contains(query) ||
-                          product.nameEn.toLowerCase().contains(query) ||
-                          product.nameAr.toLowerCase().contains(query) ||
-                          product.sku.toLowerCase().contains(query) ||
-                          product.barcode.toLowerCase().contains(query)),
-                )
-                .toList(growable: false);
+            await Future<void>.delayed(const Duration(milliseconds: 300));
+            if (!mounted ||
+                _searchController.text.trim().toLowerCase() != query) {
+              return const <Product>[];
+            }
+            List<Product> remote = const [];
+            try {
+              remote = await ref
+                  .read(backendControllerProvider.notifier)
+                  .lookupProducts(query);
+            } catch (_) {
+              // The local catalog remains searchable if the server is unavailable.
+            }
+            final matches =
+                {
+                      for (final product in [...state.products, ...remote])
+                        product.id: product,
+                    }.values
+                    .where(
+                      (product) =>
+                          product.active &&
+                          (product.name.toLowerCase().contains(query) ||
+                              product.nameEn.toLowerCase().contains(query) ||
+                              product.nameAr.toLowerCase().contains(query) ||
+                              product.sku.toLowerCase().contains(query) ||
+                              product.barcode.toLowerCase().contains(query)),
+                    )
+                    .toList(growable: false);
             matches.sort((a, b) {
               final aAvailable = _canSell(a);
               final bAvailable = _canSell(b);
@@ -1945,7 +1962,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   Future<void> _addFromBarcode(AppState state) async {
     final barcode = _barcodeController.text.trim().toLowerCase();
     if (barcode.isEmpty) return;
-    final product = state.products
+    var product = state.products
         .where(
           (item) =>
               item.active &&
@@ -1953,6 +1970,33 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                   item.sku.toLowerCase() == barcode),
         )
         .firstOrNull;
+    if (product == null) {
+      try {
+        final results = await ref
+            .read(backendControllerProvider.notifier)
+            .lookupProducts(barcode, skuOnly: true);
+        product = results
+            .where(
+              (item) =>
+                  item.active &&
+                  (item.sku.toLowerCase() == barcode ||
+                      item.barcode.toLowerCase() == barcode),
+            )
+            .firstOrNull;
+      } catch (error) {
+        if (mounted)
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '${context.tr('Unable to look up product')}: $error',
+              ),
+            ),
+          );
+        return;
+      }
+    }
+    if (!mounted || _barcodeController.text.trim().toLowerCase() != barcode)
+      return;
     if (product == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.tr('No matching product found'))),
@@ -8734,6 +8778,8 @@ Future<void> showPosCustomerSelector(
     barrierDismissible: true,
     builder: (_) => _CustomerSelectorDialog(
       customers: state.customers,
+      onSearch: (query) =>
+          ref.read(backendControllerProvider.notifier).lookupCustomers(query),
       selectedCustomer: selectedCustomer ?? state.customer,
       onSelected: (customer) {
         if (onSelected != null) {
@@ -8755,9 +8801,11 @@ class _CustomerSelectorDialog extends StatefulWidget {
     required this.selectedCustomer,
     required this.onSelected,
     required this.onCreate,
+    this.onSearch,
   });
 
   final List<Customer> customers;
+  final Future<List<Customer>> Function(String)? onSearch;
   final Customer? selectedCustomer;
   final ValueChanged<Customer> onSelected;
   final Future<Customer> Function({
@@ -8776,6 +8824,29 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
   final _searchController = TextEditingController();
   late final List<Customer> _customers;
   String _query = '';
+  List<Customer> _remoteMatches = const [];
+  int _searchGeneration = 0;
+
+  Future<void> _searchCustomers(String value) async {
+    final generation = ++_searchGeneration;
+    setState(() {
+      _query = value;
+      _remoteMatches = const [];
+    });
+    final search = widget.onSearch;
+    final query = value.trim();
+    if (query.isEmpty || search == null) return;
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!mounted || generation != _searchGeneration) return;
+    try {
+      final matches = await search(query);
+      if (mounted && generation == _searchGeneration) {
+        setState(() => _remoteMatches = matches);
+      }
+    } catch (_) {
+      // Keep locally available matches.
+    }
+  }
 
   @override
   void initState() {
@@ -8814,6 +8885,12 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
                   customer.phone.toLowerCase().contains(query) ||
                   customer.email.toLowerCase().contains(query);
             })
+            .followedBy(_remoteMatches)
+            .fold(
+              <String, Customer>{},
+              (items, customer) => items..[customer.id] = customer,
+            )
+            .values
             .toList(growable: false)
           ..sort((a, b) {
             if (_isSelected(a)) return -1;
@@ -8932,7 +9009,7 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
                 child: TextField(
                   controller: _searchController,
                   autofocus: _autofocusDialogSearch,
-                  onChanged: (value) => setState(() => _query = value),
+                  onChanged: _searchCustomers,
                   decoration: InputDecoration(
                     hintText: context.tr(
                       'Search name, business, phone or email',
@@ -8944,7 +9021,7 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
                             tooltip: context.tr('Clear search'),
                             onPressed: () {
                               _searchController.clear();
-                              setState(() => _query = '');
+                              _searchCustomers('');
                             },
                             icon: const Icon(Icons.close_rounded, size: 19),
                           ),

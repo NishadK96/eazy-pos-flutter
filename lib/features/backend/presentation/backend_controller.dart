@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../../config.dart';
 import '../../../apis/api.dart';
 import '../../../core/network/api_provider.dart';
 import '../../../shared/models/entities.dart';
@@ -56,7 +59,48 @@ class BackendController extends AsyncNotifier<void> {
       return;
     }
     try {
-      final snapshot = await ref.read(backendRepositoryProvider).load(token);
+      final api = ref.read(apiProvider);
+      final sessionId = await ref
+          .read(authControllerProvider.notifier)
+          .catalogSessionId();
+      final cacheKey = sessionId == null
+          ? null
+          : 'startup.catalog.v1.${Config.baseUrl}.$sessionId';
+      SharedPreferences? prefs;
+      List<Product>? cachedProducts;
+      List<Customer>? cachedCustomers;
+      DateTime? cachedAt;
+      try {
+        if (cacheKey != null) {
+          prefs = await SharedPreferences.getInstance();
+          final raw = prefs.getString(cacheKey);
+          if (raw != null) {
+            final data = jsonDecode(raw) as Map<String, dynamic>;
+            final products = api.decodeCatalogProducts(
+              (data['products'] as List).cast<Map<String, dynamic>>(),
+            );
+            final customers = api.decodeCatalogCustomers(
+              (data['customers'] as List).cast<Map<String, dynamic>>(),
+            );
+            cachedProducts = products;
+            cachedCustomers = customers;
+            cachedAt = DateTime.tryParse('${data['saved_at']}');
+          }
+        }
+      } catch (_) {
+        // Unavailable or invalid storage falls back to a full catalog fetch.
+      }
+      if (!ref.mounted || generation != _insightsGeneration) return;
+      final rows = <String, List<Map<String, dynamic>>>{};
+      final snapshot = await ref
+          .read(backendRepositoryProvider)
+          .load(
+            token,
+            cachedProducts: cachedProducts,
+            cachedCustomers: cachedCustomers,
+            onCatalogLoaded: (kind, data) => rows[kind] = data,
+          );
+      if (!ref.mounted || generation != _insightsGeneration) return;
       configureCurrency(snapshot.business.currencySymbol);
       store.replaceRemoteData(
         products: snapshot.products,
@@ -73,6 +117,14 @@ class BackendController extends AsyncNotifier<void> {
         taxes: snapshot.taxes,
         brands: snapshot.brands,
       );
+      if (prefs != null && cacheKey != null) {
+        if (rows.length == 2) {
+          unawaited(_persistCatalog(prefs, cacheKey, rows));
+        } else if (cachedAt == null ||
+            DateTime.now().difference(cachedAt) >= const Duration(minutes: 5)) {
+          unawaited(_refreshCatalog(token, generation, prefs, cacheKey));
+        }
+      }
       unawaited(
         _refreshInsights(
           token,
@@ -91,6 +143,49 @@ class BackendController extends AsyncNotifier<void> {
     } catch (_) {
       final cached = await ref.read(offlinePosControllerProvider.future);
       if (!cached.catalog.isNotEmpty) rethrow;
+    }
+  }
+
+  Future<void> _persistCatalog(
+    SharedPreferences prefs,
+    String key,
+    Map<String, List<Map<String, dynamic>>> rows,
+  ) async {
+    try {
+      await prefs.setString(
+        key,
+        jsonEncode({...rows, 'saved_at': DateTime.now().toIso8601String()}),
+      );
+    } catch (_) {
+      // Browser or device storage can be full. The in-memory catalog is usable.
+    }
+  }
+
+  Future<void> _refreshCatalog(
+    String token,
+    int generation,
+    SharedPreferences prefs,
+    String key,
+  ) async {
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (!ref.mounted || generation != _insightsGeneration) return;
+    try {
+      final api = ref.read(apiProvider);
+      final productRows = await api.productCatalogRows(token);
+      if (!ref.mounted || generation != _insightsGeneration) return;
+      final customerRows = await api.customerCatalogRows(token);
+      if (!ref.mounted || generation != _insightsGeneration) return;
+      final products = api.decodeCatalogProducts(productRows);
+      final customers = api.decodeCatalogCustomers(customerRows);
+      ref
+          .read(appStoreProvider.notifier)
+          .replaceOnlineCatalog(products, customers);
+      await _persistCatalog(prefs, key, {
+        'products': productRows,
+        'customers': customerRows,
+      });
+    } catch (_) {
+      // Keep the last complete catalog if any page fails.
     }
   }
 
@@ -123,11 +218,37 @@ class BackendController extends AsyncNotifier<void> {
     }
   }
 
+  Future<List<Product>> lookupProducts(
+    String query, {
+    bool skuOnly = false,
+  }) async => ref
+      .read(apiProvider)
+      .searchProducts(await _token(), query: query, skuOnly: skuOnly);
+
+  Future<List<Customer>> lookupCustomers(String query) async =>
+      ref.read(apiProvider).searchCustomers(await _token(), query: query);
+
   Future<void> refreshSalesHistory() async {
+    final result = await loadSalesPage(1, 25);
+    _mergeSalesHistory(result.items);
+  }
+
+  Future<({List<Sale> items, int lastPage, int total})> loadSalesPage(
+    int page,
+    int perPage,
+  ) async {
     final current = ref.read(appStoreProvider);
 
-    Future<List<Sale>> load(String token) =>
-        ref.read(apiProvider).sales(token, current.products, current.customers);
+    Future<({List<Sale> items, int lastPage, int total})> load(String token) =>
+        ref
+            .read(apiProvider)
+            .salesPage(
+              token,
+              current.products,
+              current.customers,
+              page: page,
+              perPage: perPage,
+            );
 
     final token = await ref.read(authControllerProvider.future);
     if (token == null || token.isEmpty) {
@@ -140,15 +261,13 @@ class BackendController extends AsyncNotifier<void> {
     }
 
     try {
-      final sales = await load(token);
-      _mergeSalesHistory(sales);
+      return await load(token);
     } on ApiException catch (error) {
       if (error.statusCode != 401) rethrow;
       final refreshed = await ref
           .read(authControllerProvider.notifier)
           .refreshAccessToken();
-      final sales = await load(refreshed);
-      _mergeSalesHistory(sales);
+      return load(refreshed);
     }
   }
 
