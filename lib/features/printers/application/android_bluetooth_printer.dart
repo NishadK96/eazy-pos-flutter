@@ -12,13 +12,20 @@ import 'package:printing/printing.dart';
 class AndroidBluetoothPrinter {
   static const urlPrefix = 'bluetooth://';
   static const usbUrlPrefix = 'usb://';
+  static const sunmiUrl = 'sunmi://built-in';
   static const _channel = MethodChannel('com.eazy.pos/bluetooth_printer');
 
   static bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   static bool handles(Printer printer) =>
-      printer.url.startsWith(urlPrefix) || printer.url.startsWith(usbUrlPrefix);
+      printer.url.startsWith(urlPrefix) ||
+      printer.url.startsWith(usbUrlPrefix) ||
+      printer.url == sunmiUrl;
+
+  static Future<bool> hasSunmiPrinter() async =>
+      supported &&
+      await _channel.invokeMethod<bool>('hasSunmiPrinter') == true;
 
   static Future<List<Printer>> availablePrinters() async {
     if (!supported) return const [];
@@ -59,9 +66,10 @@ class AndroidBluetoothPrinter {
       );
     }
     final usb = printer.url.startsWith(usbUrlPrefix);
-    final address = printer.url.substring(
-      usb ? usbUrlPrefix.length : urlPrefix.length,
-    );
+    final sunmi = printer.url == sunmiUrl;
+    final address = sunmi
+        ? ''
+        : printer.url.substring(usb ? usbUrlPrefix.length : urlPrefix.length);
     final width = format.width < 70 * PdfPageFormat.mm ? 384 : 576;
     final output = BytesBuilder(copy: false)..add([0x1b, 0x40]);
     var pages = 0;
@@ -81,9 +89,9 @@ class AndroidBluetoothPrinter {
     if (pages == 0) throw StateError('The receipt has no printable pages.');
     // Feed past the cutter and request a full cut. Printers without an
     // automatic cutter safely ignore the final GS V command.
-    output.add([0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00]);
+    output.add([0x0a, 0x0a, 0x0a, if (!sunmi) ...[0x1d, 0x56, 0x00]]);
     final printed = await _channel.invokeMethod<bool>('printBytes', {
-      'transport': usb ? 'usb' : 'bluetooth',
+      'transport': sunmi ? 'sunmi' : (usb ? 'usb' : 'bluetooth'),
       'address': address,
       'bytes': output.takeBytes(),
     });

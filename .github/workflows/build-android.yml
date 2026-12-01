@@ -3,7 +3,7 @@ name: Build Eazy POS for Android
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, codex/android-receipt-pilot-50]
     tags: ['v*']
 
 permissions:
@@ -36,10 +36,19 @@ jobs:
           test "$fingerprint" = b525d1cf8e1bf451341be05ff04a4d7d3356db35cc08463b069f683ac73408c0
           printf 'EAZY_ANDROID_KEYSTORE=%s\n' "$keystore" >> "$GITHUB_ENV"
       - name: Build Android APK
+        if: github.ref != 'refs/heads/codex/android-receipt-pilot-50'
         run: >
           flutter build apk --release --no-pub
           --dart-define=EAZYERP_BASE_URL=https://eazyerp.co
           --dart-define=use_arabic=true
+      - name: Build SUNMI receipt pilot APK
+        if: github.ref == 'refs/heads/codex/android-receipt-pilot-50'
+        run: >
+          flutter build apk --release --no-pub
+          --dart-define=EAZYERP_BASE_URL=https://eazyerp.co
+          --dart-define=use_arabic=true
+          --dart-define=CONNECTOR_RECEIPT_PILOT=true
+          --dart-define=CONNECTOR_RECEIPT_LAYOUT_ID=50
       - name: Sign and verify the APK for in-place updates
         run: |
           set -euo pipefail

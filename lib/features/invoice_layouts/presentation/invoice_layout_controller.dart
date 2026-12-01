@@ -7,6 +7,7 @@ import '../../../core/network/api_provider.dart';
 import '../../../shared/models/entities.dart';
 import '../../auth/auth_controller.dart';
 import '../../printers/application/printer_document_service.dart';
+import '../../printers/application/android_bluetooth_printer.dart';
 import '../../printers/domain/printer_settings.dart';
 import '../../store/app_store.dart';
 import '../domain/invoice_layout_entities.dart';
@@ -248,6 +249,8 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         routes.single.locationId == locationId &&
         routes.single.isConfigured &&
         routes.single.paperFormat == 'thermal_80mm' &&
+        (defaultTargetPlatform != TargetPlatform.android ||
+            routes.single.printerUrl == AndroidBluetoothPrinter.sunmiUrl) &&
         routes.single.layoutId == layoutId;
   }
 

@@ -1104,7 +1104,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       final requestIssuedReceipt =
           const bool.fromEnvironment('CONNECTOR_RECEIPT_PILOT') &&
           !kIsWeb &&
-          defaultTargetPlatform == TargetPlatform.windows &&
+          (defaultTargetPlatform == TargetPlatform.windows ||
+              defaultTargetPlatform == TargetPlatform.android) &&
           printCustomerBill &&
           !customer.isBusiness &&
           invoiceLayouts.canPilotIssuedReceipt(
