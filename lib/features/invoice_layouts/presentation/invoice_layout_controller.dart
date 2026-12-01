@@ -320,10 +320,18 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
                 localBytes = await IssuedArabicReceipt.pdf(
                   issuedReceipt,
                   logo: logo,
+                  onLogoOmitted: () =>
+                      onReceiptTiming?.call('logo_decode=failed omitted=true'),
                 );
                 onReceiptTiming?.call('path=local receipt rendered');
-              } catch (_) {
-                onReceiptTiming?.call('local render unavailable');
+              } on IssuedReceiptFieldError catch (error) {
+                onReceiptTiming?.call(
+                  'local render rejected field=${error.field}',
+                );
+              } catch (error) {
+                onReceiptTiming?.call(
+                  'local render unavailable type=${error.runtimeType}',
+                );
                 // The issued PDF can still be used before print submission.
               }
             }
@@ -332,8 +340,10 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
                 ? await _finalizedSalePdf(
                     sale.serverId!,
                     // Use the issued PDF only for the matching sale and route.
-                    invoiceLayoutId: issuedReceipt?['state'] == 'ready' &&
-                            issuedReceipt?['server_transaction_id'].toString() ==
+                    invoiceLayoutId:
+                        issuedReceipt?['state'] == 'ready' &&
+                            issuedReceipt?['server_transaction_id']
+                                    .toString() ==
                                 sale.serverId &&
                             issuedLayout is Map &&
                             issuedLayout['id'].toString() == route.layoutId

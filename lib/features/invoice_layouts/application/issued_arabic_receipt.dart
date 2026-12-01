@@ -1,9 +1,16 @@
 import 'dart:typed_data';
 
+import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../../core/utils/pdf_fonts.dart';
+
+class IssuedReceiptFieldError implements Exception {
+  const IssuedReceiptFieldError(this.field);
+
+  final String field;
+}
 
 /// Renders the saved Connector snapshot without consulting the cart or
 /// rebuilding any fiscal values.
@@ -20,28 +27,61 @@ abstract final class IssuedArabicReceipt {
         layout['source_design'] == 'arabic-simple-80mm' &&
         layout['id'].toString() == layoutId &&
         manifest['assets'] is List &&
-        (manifest['assets'] as List).every((asset) =>
-            asset is Map &&
-            asset['id'] == 'logo' &&
-            const ['image/png', 'image/jpeg'].contains(asset['mime_type']));
+        (manifest['assets'] as List).every(
+          (asset) =>
+              asset is Map &&
+              asset['id'] == 'logo' &&
+              const ['image/png', 'image/jpeg'].contains(asset['mime_type']),
+        );
   }
 
-  static Future<Uint8List> pdf(Map<String, dynamic> receipt, {Uint8List? logo}) async {
+  static Future<Uint8List> pdf(
+    Map<String, dynamic> receipt, {
+    Uint8List? logo,
+    void Function()? onLogoOmitted,
+  }) async {
     final printed = _object(receipt['printed']);
     final identity = _object(printed['invoice_identity']);
     final visibility = _object(identity['show']);
     final fiscal = _object(receipt['fiscal']);
     final qr = fiscal['qr_payload'];
     final lines = printed['lines'];
-    if (fiscal['qr_encoding'] != 'zatca_tlv_base64' ||
-        qr is! String ||
-        qr.isEmpty ||
-        lines is! List ||
-        lines.isEmpty ||
-        printed['total'] is! String ||
-        printed['total_tax'] is! String ||
-        receipt['official_invoice_no'] != printed['invoice_no']) {
-      throw const FormatException('Incomplete issued receipt snapshot.');
+    if (fiscal['qr_encoding'] != 'zatca_tlv_base64') {
+      throw const IssuedReceiptFieldError('fiscal.qr_encoding');
+    }
+    if (qr is! String || qr.trim().isEmpty) {
+      throw const IssuedReceiptFieldError('fiscal.qr_payload');
+    }
+    if (lines is! List || lines.isEmpty) {
+      throw const IssuedReceiptFieldError('printed.lines');
+    }
+    for (final field in ['total', 'total_tax']) {
+      final value = printed[field];
+      if (value is! String || value.trim().isEmpty) {
+        throw IssuedReceiptFieldError('printed.$field');
+      }
+    }
+    final invoiceNo = receipt['official_invoice_no'];
+    if (invoiceNo is! String || invoiceNo.trim().isEmpty) {
+      throw const IssuedReceiptFieldError('official_invoice_no');
+    }
+    if (invoiceNo != printed['invoice_no']) {
+      throw const IssuedReceiptFieldError('printed.invoice_no_mismatch');
+    }
+    final tenders = receipt['tenders'];
+    if (tenders is! List) {
+      throw const IssuedReceiptFieldError('tenders');
+    }
+
+    pw.ImageImage? logoImage;
+    if (logo != null) {
+      try {
+        final decoded = img.decodeImage(logo);
+        if (decoded != null) logoImage = pw.ImageImage(decoded);
+      } catch (_) {
+        // The optional logo cannot prevent a ready receipt from printing.
+      }
+      if (logoImage == null) onLogoOmitted?.call();
     }
 
     final document = pw.Document(theme: await PdfFonts.arabicTheme());
@@ -72,8 +112,15 @@ abstract final class IssuedArabicReceipt {
         build: (_) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [
-            if (logo != null)
-              pw.Center(child: pw.Image(pw.MemoryImage(logo), width: 100, height: 52, fit: pw.BoxFit.contain)),
+            if (logoImage != null)
+              pw.Center(
+                child: pw.Image(
+                    logoImage,
+                  width: 100,
+                  height: 52,
+                  fit: pw.BoxFit.contain,
+                ),
+              ),
             for (final field in [
               'business_name',
               'vat_number',
@@ -112,7 +159,7 @@ abstract final class IssuedArabicReceipt {
               row('الخصم / Discount', printed['discount']),
             row('الضريبة / VAT', printed['total_tax']),
             row('الإجمالي / Total', printed['total']),
-            for (final raw in receipt['tenders'] as List)
+            for (final raw in tenders)
               if (_object(raw)['amount_minor'] case final int minor)
                 row(
                   _object(raw)['is_change'] == true
