@@ -913,6 +913,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           .printSale(
             sale: sale,
             issuedReceipt: issuedReceipt,
+            onReceiptTiming: recordTiming,
             onPdfReady: recordTiming == null
                 ? null
                 : () => recordTiming('invoice PDF ready'),
@@ -1113,6 +1114,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             locationId,
           );
       if (transactionId == null) {
+        recordTiming('sale request opt_in=$requestIssuedReceipt');
         _pendingClientTransactionId ??= _newClientTransactionId();
         transactionId = await ref
             .read(kitchenPrintingControllerProvider.notifier)
@@ -1155,7 +1157,13 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       }
       // Kitchen job generation can involve several backend requests and must
       // not hold up the customer receipt after payment has succeeded.
-      recordTiming('sale confirmed');
+      final receiptState = switch (issuedReceipt?['state']) {
+        'ready' => 'ready',
+        'pending' => 'pending',
+        'failed' => 'failed',
+        _ => 'missing_or_unknown',
+      };
+      recordTiming('sale confirmed transaction=$transactionId state=$receiptState');
       if (sendToKitchen) {
         unawaited(
           _processKitchenPrintingInBackground(

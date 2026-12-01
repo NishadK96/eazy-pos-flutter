@@ -20,10 +20,13 @@ abstract final class IssuedArabicReceipt {
         layout['source_design'] == 'arabic-simple-80mm' &&
         layout['id'].toString() == layoutId &&
         manifest['assets'] is List &&
-        (manifest['assets'] as List).isEmpty;
+        (manifest['assets'] as List).every((asset) =>
+            asset is Map &&
+            asset['id'] == 'logo' &&
+            const ['image/png', 'image/jpeg'].contains(asset['mime_type']));
   }
 
-  static Future<Uint8List> pdf(Map<String, dynamic> receipt) async {
+  static Future<Uint8List> pdf(Map<String, dynamic> receipt, {Uint8List? logo}) async {
     final printed = _object(receipt['printed']);
     final identity = _object(printed['invoice_identity']);
     final visibility = _object(identity['show']);
@@ -69,6 +72,8 @@ abstract final class IssuedArabicReceipt {
         build: (_) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [
+            if (logo != null)
+              pw.Center(child: pw.Image(pw.MemoryImage(logo), width: 100, height: 52, fit: pw.BoxFit.contain)),
             for (final field in [
               'business_name',
               'vat_number',

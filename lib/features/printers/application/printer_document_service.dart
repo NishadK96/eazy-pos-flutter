@@ -67,7 +67,9 @@ class PrinterDocumentService {
       final thermalDocument =
           fitThermalPrintableWidth &&
               _isThermal(format) &&
-              !useWindowsRawThermal
+              !useWindowsRawThermal &&
+              !destinations.every((printer) =>
+                  printer.url == AndroidBluetoothPrinter.sunmiUrl)
           ? await _fitThermalPrintableWidth(bytes, format)
           : null;
       final printableBytes = thermalDocument?.bytes ?? bytes;

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:printing/printing.dart';
 
@@ -258,6 +259,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     required Sale sale,
     VoidCallback? onPdfReady,
     Map<String, dynamic>? issuedReceipt,
+    void Function(String)? onReceiptTiming,
     required String businessName,
     required PrinterSettings settings,
     Printer? printer,
@@ -269,6 +271,12 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
           ? sale.locationId
           : _locationId;
       final enabledRoutes = _routesForSale(settings, locationId: locationId);
+      final manifest = issuedReceipt?['layout'];
+      final issuedLayout = manifest is Map ? manifest['layout'] : null;
+      onReceiptTiming?.call(
+        'selected_routes=${enabledRoutes.map((route) => '${route.paperFormat}:${route.layoutId}').join(',')} '
+        'issued_layout=${issuedLayout is Map ? issuedLayout['id'] : 'missing'}',
+      );
       if (enabledRoutes.isNotEmpty) {
         final incomplete = enabledRoutes
             .where((route) => !route.isConfigured)
@@ -291,11 +299,31 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
                 route.paperFormat == 'thermal_80mm' &&
                 IssuedArabicReceipt.supports(issuedReceipt, route.layoutId)) {
               try {
-                localBytes = await IssuedArabicReceipt.pdf(issuedReceipt);
+                onReceiptTiming?.call('local render started');
+                final manifest = issuedReceipt['layout'] as Map;
+                final assets = _descriptorList(manifest['assets']);
+                Uint8List? logo;
+                if (assets.isNotEmpty) {
+                  final cached = await ref
+                      .read(offlineInvoiceLayoutRepositoryProvider)
+                      .loadLayout(locationId, 'pos', route.layoutId);
+                  final candidate = cached?.assets['logo'];
+                  if (candidate == null ||
+                      assets.any((asset) =>
+                          sha256.convert(candidate).toString() != asset['sha256'])) {
+                    throw const FormatException('Issued logo is not cached.');
+                  }
+                  logo = candidate;
+                  onReceiptTiming?.call('logo_cache=hit');
+                }
+                localBytes = await IssuedArabicReceipt.pdf(issuedReceipt, logo: logo);
+                onReceiptTiming?.call('path=local receipt rendered');
               } catch (_) {
+                onReceiptTiming?.call('local render unavailable');
                 // The issued PDF can still be used before print submission.
               }
             }
+            if (localBytes == null) onReceiptTiming?.call('path=pdf');
             final file = localBytes == null
                 ? await _finalizedSalePdf(
                     sale.serverId!,
@@ -575,7 +603,11 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
     await repository.saveCatalog(catalog);
     final supported = catalog.layouts
-        .where((layout) => layout.offlineSupported)
+        .where((layout) => layout.offlineSupported ||
+            (const bool.fromEnvironment('CONNECTOR_RECEIPT_PILOT') &&
+                catalog.documentType == 'pos' &&
+                layout.id == const String.fromEnvironment('CONNECTOR_RECEIPT_LAYOUT_ID') &&
+                layout.paperFormat == 'thermal_80mm'))
         .toList(growable: false);
     if (supported.isEmpty) return;
     try {
@@ -599,7 +631,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
                   (manifest['layout'] as Map?)?['revision']?.toString() ?? '';
               if (cached != null &&
                   revision.isNotEmpty &&
-                  cached.revision == revision) {
+                  cached.revision == revision &&
+                  _descriptorList(manifest['assets']).every((asset) =>
+                      cached.assets.containsKey(asset['id']))) {
                 return MapEntry(layout, cached);
               }
               final descriptors = <Map<String, dynamic>>[
@@ -643,8 +677,8 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         await repository.save(
           entry.value,
           layoutId: entry.key.id,
-          selected:
-              entry.key.id == catalog.currentLayoutId || entry.key.isSelected,
+              selected: entry.key.offlineSupported &&
+                  (entry.key.id == catalog.currentLayoutId || entry.key.isSelected),
         );
       }
     } catch (_) {
