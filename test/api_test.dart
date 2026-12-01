@@ -12,6 +12,50 @@ import 'package:eazy_pos/features/vouchers/domain/voucher_entities.dart';
 import 'package:eazy_pos/features/backend/domain/backend_repository.dart';
 
 void main() {
+  test('paid kitchen receipt survives sale response wrappers', () async {
+    const receipt = {'state': 'ready', 'server_transaction_id': 58100};
+    for (final body in [
+      {
+        'data': [
+          {'id': 58100},
+        ],
+        'receipt': receipt,
+      },
+      {
+        'data': [
+          {
+            'original': {'id': 58100},
+            'receipt': receipt,
+          },
+        ],
+      },
+      {
+        'data': [
+          {
+            'original': {'id': 58100, 'receipt': receipt},
+          },
+        ],
+      },
+      {
+        'data': {
+          '0': {'id': 58100},
+          'receipt': receipt,
+        },
+      },
+    ]) {
+      final api = Api(
+        client: MockClient((_) async => http.Response(jsonEncode(body), 201)),
+      );
+      final result = await api.createSalePayload(
+        accessToken: 'test-token',
+        sell: const {'status': 'final'},
+        requestKitchenReceipt: true,
+      );
+      expect(result['id'], 58100);
+      expect(result['receipt'], receipt);
+    }
+  });
+
   test('POS lookup requests one filtered page per search', () async {
     final requests = <Uri>[];
     final api = Api(

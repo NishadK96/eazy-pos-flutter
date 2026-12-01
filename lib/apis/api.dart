@@ -3499,12 +3499,21 @@ class Api {
         statusCode: response.statusCode,
       );
     }
+    Map<String, dynamic>? wrappedReceipt;
+    void captureReceipt(Object? envelope) {
+      if (!requestKitchenReceipt || envelope is! Map) return;
+      final receipt = _map(envelope['receipt']);
+      if (receipt.isNotEmpty) wrappedReceipt = receipt;
+    }
+
     dynamic rawResult = decoded;
+    captureReceipt(rawResult);
     if (rawResult is Map &&
         (rawResult['data'] is Map || rawResult['data'] is List)) {
       rawResult = rawResult['data'];
     }
     if (rawResult is List && rawResult.isNotEmpty) rawResult = rawResult.first;
+    captureReceipt(rawResult);
     if (rawResult is Map && rawResult['0'] is Map) {
       rawResult = rawResult['0'];
     }
@@ -3512,10 +3521,13 @@ class Api {
       throw const ApiException('Invalid create-sale response.');
     }
     var result = Map<String, dynamic>.from(rawResult);
+    captureReceipt(result);
     if (result['original'] is Map) result = _map(result['original']);
     if (result['error'] != null || result['success'] == false) {
       throw ApiException(_apiMessage(result, 'Unable to create sale.'));
     }
+    captureReceipt(result);
+    if (wrappedReceipt != null) result['receipt'] = wrappedReceipt;
     return result;
   }
 

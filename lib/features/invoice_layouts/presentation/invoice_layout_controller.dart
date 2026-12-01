@@ -141,10 +141,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         .read(offlineInvoiceLayoutRepositoryProvider)
         .loadLayout(_locationId, _documentType, layout.id);
     if (cached == null) return null;
-    return _renderOfflinePreview(
-      cached,
-      fileName: '${layout.name} sample.pdf',
-    );
+    return _renderOfflinePreview(cached, fileName: '${layout.name} sample.pdf');
   }
 
   Future<ErpInvoicePdf> _renderOfflinePreview(
@@ -308,15 +305,22 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
                       .read(offlineInvoiceLayoutRepositoryProvider)
                       .loadLayout(locationId, 'pos', route.layoutId);
                   final candidate = cached?.assets['logo'];
-                  if (candidate == null ||
-                      assets.any((asset) =>
-                          sha256.convert(candidate).toString() != asset['sha256'])) {
-                    throw const FormatException('Issued logo is not cached.');
+                  if (candidate != null &&
+                      assets.every(
+                        (asset) =>
+                            sha256.convert(candidate).toString() ==
+                            asset['sha256'],
+                      )) {
+                    logo = candidate;
                   }
-                  logo = candidate;
-                  onReceiptTiming?.call('logo_cache=hit');
+                  onReceiptTiming?.call(
+                    logo == null ? 'logo_cache=miss' : 'logo_cache=hit',
+                  );
                 }
-                localBytes = await IssuedArabicReceipt.pdf(issuedReceipt, logo: logo);
+                localBytes = await IssuedArabicReceipt.pdf(
+                  issuedReceipt,
+                  logo: logo,
+                );
                 onReceiptTiming?.call('path=local receipt rendered');
               } catch (_) {
                 onReceiptTiming?.call('local render unavailable');
@@ -603,11 +607,17 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
     await repository.saveCatalog(catalog);
     final supported = catalog.layouts
-        .where((layout) => layout.offlineSupported ||
-            (const bool.fromEnvironment('CONNECTOR_RECEIPT_PILOT') &&
-                catalog.documentType == 'pos' &&
-                layout.id == const String.fromEnvironment('CONNECTOR_RECEIPT_LAYOUT_ID') &&
-                layout.paperFormat == 'thermal_80mm'))
+        .where(
+          (layout) =>
+              layout.offlineSupported ||
+              (const bool.fromEnvironment('CONNECTOR_RECEIPT_PILOT') &&
+                  catalog.documentType == 'pos' &&
+                  layout.id ==
+                      const String.fromEnvironment(
+                        'CONNECTOR_RECEIPT_LAYOUT_ID',
+                      ) &&
+                  layout.paperFormat == 'thermal_80mm'),
+        )
         .toList(growable: false);
     if (supported.isEmpty) return;
     try {
@@ -632,8 +642,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
               if (cached != null &&
                   revision.isNotEmpty &&
                   cached.revision == revision &&
-                  _descriptorList(manifest['assets']).every((asset) =>
-                      cached.assets.containsKey(asset['id']))) {
+                  _descriptorList(
+                    manifest['assets'],
+                  ).every((asset) => cached.assets.containsKey(asset['id']))) {
                 return MapEntry(layout, cached);
               }
               final descriptors = <Map<String, dynamic>>[
@@ -677,8 +688,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         await repository.save(
           entry.value,
           layoutId: entry.key.id,
-              selected: entry.key.offlineSupported &&
-                  (entry.key.id == catalog.currentLayoutId || entry.key.isSelected),
+          selected:
+              entry.key.offlineSupported &&
+              (entry.key.id == catalog.currentLayoutId || entry.key.isSelected),
         );
       }
     } catch (_) {
