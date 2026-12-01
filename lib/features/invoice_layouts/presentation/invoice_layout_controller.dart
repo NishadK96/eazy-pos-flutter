@@ -12,7 +12,6 @@ import '../../store/app_store.dart';
 import '../domain/invoice_layout_entities.dart';
 import '../data/offline_invoice_layout_repository.dart';
 import '../application/offline_ar_receipt.dart';
-import '../application/issued_arabic_receipt.dart';
 import '../application/offline_template_catalog.dart';
 
 final offlineInvoiceLayoutRepositoryProvider = Provider(
@@ -237,21 +236,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
               locationId: _locationId,
               documentType: _documentType,
               transactionId: transactionId,
-  bool canPilotIssuedReceipt(PrinterSettings settings, String locationId) {
-    const layoutId = String.fromEnvironment('CONNECTOR_RECEIPT_LAYOUT_ID');
-    if (layoutId.isEmpty) return false;
-    final routes = _routesForSale(settings, locationId: locationId);
-    return routes.length == 1 &&
-        routes.single.locationId == locationId &&
-        routes.single.isConfigured &&
-        routes.single.paperFormat == 'thermal_80mm' &&
-        routes.single.layoutId == layoutId;
-  }
-
             ),
       );
 
-    Map<String, dynamic>? issuedReceipt,
   Future<bool> printSale({
     required Sale sale,
     VoidCallback? onPdfReady,
@@ -281,27 +268,11 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         var printedAny = false;
         for (final route in enabledRoutes) {
           try {
-            Uint8List? localBytes;
-            if (issuedReceipt != null &&
-                issuedReceipt['server_transaction_id'].toString() ==
-                    sale.serverId &&
-                route.paperFormat == 'thermal_80mm' &&
-                IssuedArabicReceipt.supports(issuedReceipt, route.layoutId)) {
-              try {
-                localBytes = await IssuedArabicReceipt.pdf(issuedReceipt);
-              } catch (_) {
-                // The issued PDF can still be used before print submission.
-              }
-            }
-            final file = localBytes == null
-                ? await _finalizedSalePdf(
-                    sale.serverId!,
-                    invoiceLayoutId: issuedReceipt == null
-                        ? route.layoutId
-                        : null,
-                    retryWhenFinalizing: true,
-                  )
-                : null;
+            final file = await _finalizedSalePdf(
+              sale.serverId!,
+              invoiceLayoutId: route.layoutId,
+              retryWhenFinalizing: true,
+            );
             onPdfReady?.call();
             final destination = Printer(
               url: route.printerUrl,
@@ -311,8 +282,8 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             );
             for (var copy = 0; copy < route.copies; copy++) {
               final printed = await PrinterDocumentService.printPdfBytes(
-                localBytes ?? file!.bytes,
-                name: file?.fileName ?? 'Receipt ${sale.serverId}.pdf',
+                file.bytes,
+                name: file.fileName,
                 printer: destination,
                 format: PrinterDocumentService.formatForPaperMetadata(
                   route.paperFormat,
