@@ -320,6 +320,14 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
     return transactionId;
   }
 
+  Future<Map<String, dynamic>> lookupIssuedReceipt(String transactionId) =>
+      _authorized(
+        (token) => ref.read(apiProvider).issuedSaleReceipt(
+          token,
+          transactionId: transactionId,
+        ),
+      );
+
   Future<void> deleteKitchenOrder(String transactionId) => _authorized(
     (token) => ref
         .read(apiProvider)

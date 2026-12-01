@@ -893,6 +893,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     String? paymentMethod,
     Map<String, dynamic>? issuedReceipt,
     void Function(String)? recordTiming,
+    bool paymentSaved = false,
   }) async {
     final transactionId = _savedTransactionId;
     if (transactionId == null || transactionId.isEmpty) {
@@ -929,10 +930,21 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             ? 'print submission returned success'
             : 'print submission returned false',
       );
-      if (mounted) _show('Bill sent to the selected billing printer.');
+      if (!mounted) return;
+      if (printed) {
+        _show('Bill sent to the selected billing printer.');
+      } else {
+        _show(paymentSaved
+            ? 'Payment saved. Receipt was not sent. Reprint from Sales.'
+            : 'Receipt was not sent to the printer.');
+      }
     } catch (error) {
       recordTiming?.call('billing print failed');
-      if (mounted) _show('Unable to print this bill: $error');
+      if (mounted) {
+        _show(paymentSaved
+            ? 'Payment saved. Unable to print the receipt. Reprint from Sales.'
+            : 'Unable to print this bill: $error');
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -1157,13 +1169,38 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       }
       // Kitchen job generation can involve several backend requests and must
       // not hold up the customer receipt after payment has succeeded.
+      recordTiming('sale confirmed transaction=$transactionId');
+      if (creatingSale && requestIssuedReceipt && issuedReceipt == null && mounted) {
+        recordTiming('sale response receipt missing; checking saved receipt');
+        try {
+          issuedReceipt = await ref
+              .read(kitchenPrintingControllerProvider.notifier)
+              .lookupIssuedReceipt(transactionId)
+              .timeout(const Duration(seconds: 2));
+          recordTiming('receipt source=lookup');
+        } on ApiException catch (error) {
+          recordTiming('receipt lookup status=${error.statusCode ?? 'unknown'}');
+        } catch (_) {
+          recordTiming('receipt lookup unavailable');
+        }
+      }
+      if (issuedReceipt != null &&
+          issuedReceipt?['server_transaction_id']?.toString() != transactionId) {
+        recordTiming('receipt transaction mismatch');
+        issuedReceipt = null;
+      }
       final receiptState = switch (issuedReceipt?['state']) {
         'ready' => 'ready',
         'pending' => 'pending',
         'failed' => 'failed',
         _ => 'missing_or_unknown',
       };
-      recordTiming('sale confirmed transaction=$transactionId state=$receiptState');
+      final reason = issuedReceipt?['reason_code'];
+      final reasonSuffix = reason is String &&
+              RegExp(r'^[A-Z0-9_]{1,64}$').hasMatch(reason)
+          ? ' reason=$reason'
+          : '';
+      recordTiming('receipt state=$receiptState$reasonSuffix');
       if (sendToKitchen) {
         unawaited(
           _processKitchenPrintingInBackground(
@@ -1182,17 +1219,14 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         await _printBill(
           paymentMethod: method.code,
           issuedReceipt: issuedReceipt,
+          paymentSaved: true,
           recordTiming: stopwatch == null ? null : recordTiming,
         );
       }
       if (!mounted) return;
       ref.invalidate(kitchenOrdersProvider(locationId));
       _resetOrder();
-      _show(
-        sendToKitchen
-            ? 'Order #$transactionId paid. Receipt sent to the billing printer; kitchen printing is continuing.'
-            : 'Order #$transactionId billed and paid.',
-      );
+      if (!printCustomerBill) _show('Order #$transactionId billed and paid.');
     } on ApiException catch (error) {
       if (!mounted) return;
       if (error.statusCode == 403 && _savedTransactionId != null) {

@@ -331,9 +331,14 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             final file = localBytes == null
                 ? await _finalizedSalePdf(
                     sale.serverId!,
-                    invoiceLayoutId: issuedReceipt == null
-                        ? route.layoutId
-                        : null,
+                    // Use the issued PDF only for the matching sale and route.
+                    invoiceLayoutId: issuedReceipt?['state'] == 'ready' &&
+                            issuedReceipt?['server_transaction_id'].toString() ==
+                                sale.serverId &&
+                            issuedLayout is Map &&
+                            issuedLayout['id'].toString() == route.layoutId
+                        ? null
+                        : route.layoutId,
                     retryWhenFinalizing: true,
                   )
                 : null;
@@ -345,6 +350,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
                   : route.printerName,
             );
             for (var copy = 0; copy < route.copies; copy++) {
+              onReceiptTiming?.call('printer preparation started');
               final printed = await PrinterDocumentService.printPdfBytes(
                 localBytes ?? file!.bytes,
                 name: file?.fileName ?? 'Receipt ${sale.serverId}.pdf',
