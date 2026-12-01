@@ -24,6 +24,9 @@ class AuthController extends AsyncNotifier<String?> {
   Future<void>? _webBootstrapInFlight;
   Future<String>? _refreshInFlight;
   String? _activeSessionId;
+  int _sessionRevision = 0;
+
+  int get sessionRevision => _sessionRevision;
 
   Future<String?> catalogSessionId() async =>
       kIsWeb ? _activeSessionId : await _sessions.activeSessionId();
@@ -90,6 +93,7 @@ class AuthController extends AsyncNotifier<String?> {
         await _offlineCredentials.clear();
         await _rememberedLogin.clear();
       }
+      _sessionRevision++;
       state = AsyncData(session.accessToken);
       return LoginResult.success(session.accessToken);
     } on ApiException catch (error) {
@@ -217,6 +221,7 @@ class AuthController extends AsyncNotifier<String?> {
           .activateSession(sessionId, refresh, await _sessions.deviceHeaders());
       await _sessions.saveSession(result.sessionId, result.refreshToken!);
     }
+    _sessionRevision++;
     state = AsyncData(result.accessToken);
   }
 

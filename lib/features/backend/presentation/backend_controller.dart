@@ -17,8 +17,23 @@ import '../../settings/application/pos_operating_mode_controller.dart';
 import '../data/eazyerp_backend_repository.dart';
 import '../domain/backend_repository.dart';
 
-final backendControllerProvider =
-    AsyncNotifierProvider<BackendController, void>(BackendController.new);
+final _backendSessionProvider = Provider((ref) {
+  final auth = ref.watch(authControllerProvider);
+  final token = auth.asData?.value;
+  return (
+    ready: auth.hasValue,
+    signedIn: token != null && token.isNotEmpty,
+    offline: token == 'offline-local-session',
+    revision: ref.read(authControllerProvider.notifier).sessionRevision,
+  );
+});
+
+final backendControllerProvider = AsyncNotifierProvider<BackendController, void>(
+  BackendController.new,
+  // Startup lookups have their own bounded retries. Leave a failed full sync
+  // on the diagnostic screen until the cashier chooses Retry.
+  retry: (_, _) => null,
+);
 
 class BackendController extends AsyncNotifier<void> {
   String? _pendingSaleFingerprint;
@@ -43,7 +58,9 @@ class BackendController extends AsyncNotifier<void> {
   @override
   Future<void> build() async {
     final generation = ++_insightsGeneration;
-    final token = await ref.watch(authControllerProvider.future);
+    // A rotated access token keeps the same account and startup data.
+    ref.watch(_backendSessionProvider);
+    final token = await ref.read(authControllerProvider.future);
     final store = ref.read(appStoreProvider.notifier);
     if (token == null || token.isEmpty) {
       store.replaceCatalog(const [], const []);
@@ -231,11 +248,13 @@ class BackendController extends AsyncNotifier<void> {
   Future<({int total, int invoices})> loadSalesHistorySummary({
     String? startDate,
     String? endDate,
-  }) async => ref.read(apiProvider).salesHistorySummary(
-    await _token(),
-    startDate: startDate,
-    endDate: endDate,
-  );
+  }) async => ref
+      .read(apiProvider)
+      .salesHistorySummary(
+        await _token(),
+        startDate: startDate,
+        endDate: endDate,
+      );
 
   Future<void> refreshSalesHistory() async {
     final result = await loadSalesPage(1, 25);
