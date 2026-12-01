@@ -364,6 +364,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
               final printed = await PrinterDocumentService.printPdfBytes(
                 localBytes ?? file!.bytes,
                 name: file?.fileName ?? 'Receipt ${sale.serverId}.pdf',
+                onTiming: onReceiptTiming,
                 printer: destination,
                 format: PrinterDocumentService.formatForPaperMetadata(
                   route.paperFormat,

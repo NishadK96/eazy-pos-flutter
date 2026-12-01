@@ -48,6 +48,7 @@ class PrinterDocumentService {
     Iterable<Printer>? printers,
     PdfPageFormat format = PdfPageFormat.a4,
     bool fitThermalPrintableWidth = false,
+    void Function(String)? onTiming,
   }) async {
     final destinations = <String, Printer>{
       for (final destination in printers ?? const <Printer>[])
@@ -82,6 +83,7 @@ class PrinterDocumentService {
                     destination,
                     printableBytes,
                     format: printableFormat,
+                    onTiming: onTiming,
                   )
                 : useWindowsRawThermal
                 ? await WindowsRawThermalPrinter.printPdf(

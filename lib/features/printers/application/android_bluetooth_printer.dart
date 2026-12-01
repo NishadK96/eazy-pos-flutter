@@ -24,8 +24,7 @@ class AndroidBluetoothPrinter {
       printer.url == sunmiUrl;
 
   static Future<bool> hasSunmiPrinter() async =>
-      supported &&
-      await _channel.invokeMethod<bool>('hasSunmiPrinter') == true;
+      supported && await _channel.invokeMethod<bool>('hasSunmiPrinter') == true;
 
   static Future<List<Printer>> availablePrinters() async {
     if (!supported) return const [];
@@ -59,6 +58,7 @@ class AndroidBluetoothPrinter {
     Printer printer,
     Uint8List pdf, {
     required PdfPageFormat format,
+    void Function(String)? onTiming,
   }) async {
     if (!supported || !handles(printer)) {
       throw StateError(
@@ -73,28 +73,48 @@ class AndroidBluetoothPrinter {
     final width = format.width < 70 * PdfPageFormat.mm ? 384 : 576;
     final output = BytesBuilder(copy: false)..add([0x1b, 0x40]);
     var pages = 0;
+    if (sunmi) onTiming?.call('sunmi PDF raster started');
     await for (final page in Printing.raster(pdf, dpi: 203)) {
-      final png = img.decodePng(await page.toPng());
-      if (png == null)
+      if (sunmi) onTiming?.call('sunmi raster page ${pages + 1} ready');
+      final pixels = page.pixels;
+      final raster = sunmi
+          ? img.Image.fromBytes(
+              width: page.width,
+              height: page.height,
+              bytes: pixels.buffer,
+              bytesOffset: pixels.offsetInBytes,
+              numChannels: 4,
+              order: img.ChannelOrder.rgba,
+            )
+          : img.decodePng(await page.toPng());
+      if (raster == null)
         throw StateError(
           'Could not render the receipt for Bluetooth printing.',
         );
-      final cropped = trimTrailingWhitespace(png);
+      final cropped = trimTrailingWhitespace(raster);
       final bitmap = strengthenThermalBitmap(
         fitToThermalCanvas(cropped, width),
       );
       output.add(rasterCommands(bitmap));
       pages++;
+      if (sunmi) onTiming?.call('sunmi raster page $pages encoded');
     }
     if (pages == 0) throw StateError('The receipt has no printable pages.');
     // Feed past the cutter and request a full cut. Printers without an
     // automatic cutter safely ignore the final GS V command.
-    output.add([0x0a, 0x0a, 0x0a, if (!sunmi) ...[0x1d, 0x56, 0x00]]);
+    output.add([
+      0x0a,
+      0x0a,
+      0x0a,
+      if (!sunmi) ...[0x1d, 0x56, 0x00],
+    ]);
+    if (sunmi) onTiming?.call('sunmi service submission started');
     final printed = await _channel.invokeMethod<bool>('printBytes', {
       'transport': sunmi ? 'sunmi' : (usb ? 'usb' : 'bluetooth'),
       'address': address,
       'bytes': output.takeBytes(),
     });
+    if (sunmi) onTiming?.call('sunmi service submission returned');
     return printed == true;
   }
 
