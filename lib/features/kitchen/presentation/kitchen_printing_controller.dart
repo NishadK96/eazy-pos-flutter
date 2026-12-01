@@ -265,6 +265,7 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
   Future<String> createKitchenOrder({
     required String locationId,
     void Function(KitchenJobsResult?)? onPrintJobs,
+    void Function(Map<String, dynamic>)? onIssuedReceipt,
     String? cashRegisterId,
     required Customer customer,
     required List<CartLine> lines,
@@ -298,6 +299,7 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
             serviceTypeId: serviceTypeId,
             isSuspended: suspended,
             paymentMethod: paymentMethod,
+            requestKitchenReceipt: onIssuedReceipt != null,
           ),
     );
     final transactionId =
@@ -312,6 +314,9 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
       );
     }
     onPrintJobs?.call(KitchenJobsResult.fromSaleResponse(response));
+    if (response['receipt'] case final Map<String, dynamic> receipt) {
+      onIssuedReceipt?.call(receipt);
+    }
     return transactionId;
   }
 

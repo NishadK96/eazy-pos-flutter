@@ -3293,6 +3293,7 @@ class Api {
           if (vehicleNumber?.trim().isNotEmpty == true)
             'vehicle_number': vehicleNumber!.trim(),
           if (quotationAdvancePayment?.trim().isNotEmpty == true)
+    bool requestKitchenReceipt = false,
             'quotation_advance_payment': quotationAdvancePayment!.trim(),
           if (quotationAdvance != null)
             'quotation_advance': quotationAdvance.toJson(),
@@ -3410,6 +3411,14 @@ class Api {
     final meta = _map(payload['meta']);
     return CustomerAdvancePage(
       items: (payload['data'] as List? ?? const [])
+      requestKitchenReceipt:
+          requestKitchenReceipt &&
+          isKitchenOrder &&
+          status == 'final' &&
+          !isSuspended &&
+          !isQuotation &&
+          !isCreditSale &&
+          paymentMethod?.trim().isNotEmpty == true,
           .whereType<Map>()
           .map(
             (item) => _customerAdvanceFromJson(Map<String, dynamic>.from(item)),
@@ -3473,6 +3482,7 @@ class Api {
       );
     } catch (error, stackTrace) {
       if (!_isTransientAuthFailure(error)) rethrow;
+    bool requestKitchenReceipt = false,
       _client.resetTransport();
       Error.throwWithStackTrace(
         const ApiException(
@@ -3482,6 +3492,7 @@ class Api {
       );
     }
     final decoded = _decodeAny(response.body);
+              if (requestKitchenReceipt) 'X-Connector-Receipt-Version': '1',
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ApiException(
         _apiMessage(decoded, 'Unable to create sale.'),
@@ -3671,6 +3682,26 @@ class Api {
                   final item = Map<String, dynamic>.from(raw);
                   return ZatcaLocationStatus(
                     id: item['id'].toString(),
+  Future<Map<String, dynamic>> issuedSaleReceipt(
+    String accessToken, {
+    required String transactionId,
+  }) async {
+    final response = await _client
+        .get(
+          Uri.parse(
+            '${ApiEndPoints.salesUrl}/${Uri.encodeComponent(transactionId)}/receipt',
+          ),
+          headers: _authorizedHeaders(accessToken),
+        )
+        .timeout(const Duration(seconds: 20));
+    final root = _requireObject(response, 'Issued sale receipt');
+    final receipt = _map(_map(root['data'])['receipt']);
+    if (receipt.isEmpty) {
+      throw const ApiException('Invalid issued sale receipt response.');
+    }
+    return receipt;
+  }
+
                     name: item['name']?.toString() ?? 'Location',
                     configured:
                         item['configured'] == true || item['configured'] == 1,
