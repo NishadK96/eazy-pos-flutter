@@ -18,6 +18,24 @@ abstract final class IssuedArabicReceipt {
   static Map<String, dynamic> _object(Object? value) =>
       value is Map<String, dynamic> ? value : const {};
 
+  static String _formatOfficialTax(Map<String, dynamic> receipt) {
+    final amounts = _object(receipt['amounts']);
+    final minor = amounts['total_tax_minor'];
+    if (minor is! int) {
+      throw const IssuedReceiptFieldError('amounts.total_tax_minor');
+    }
+    if (amounts['scale'] != 2) {
+      throw const IssuedReceiptFieldError('amounts.scale');
+    }
+    final currency = receipt['currency_code'];
+    if (currency is! String || !RegExp(r'^[A-Z]{3}$').hasMatch(currency)) {
+      throw const IssuedReceiptFieldError('currency_code');
+    }
+    final magnitude = minor.abs();
+    return '${minor < 0 ? '-' : ''}${magnitude ~/ 100}.'
+        '${(magnitude % 100).toString().padLeft(2, '0')} $currency';
+  }
+
   static bool supports(Map<String, dynamic> receipt, String layoutId) {
     final manifest = _object(receipt['layout']);
     final layout = _object(manifest['layout']);
@@ -55,12 +73,14 @@ abstract final class IssuedArabicReceipt {
     if (lines is! List || lines.isEmpty) {
       throw const IssuedReceiptFieldError('printed.lines');
     }
-    for (final field in ['total', 'total_tax']) {
-      final value = printed[field];
-      if (value is! String || value.trim().isEmpty) {
-        throw IssuedReceiptFieldError('printed.$field');
-      }
+    final total = printed['total'];
+    if (total is! String || total.trim().isEmpty) {
+      throw const IssuedReceiptFieldError('printed.total');
     }
+    final printedTax = printed['total_tax'];
+    final tax = printedTax is String && printedTax.trim().isNotEmpty
+        ? printedTax
+        : _formatOfficialTax(receipt);
     final invoiceNo = receipt['official_invoice_no'];
     if (invoiceNo is! String || invoiceNo.trim().isEmpty) {
       throw const IssuedReceiptFieldError('official_invoice_no');
@@ -115,7 +135,7 @@ abstract final class IssuedArabicReceipt {
             if (logoImage != null)
               pw.Center(
                 child: pw.Image(
-                    logoImage,
+                  logoImage,
                   width: 100,
                   height: 52,
                   fit: pw.BoxFit.contain,
@@ -157,8 +177,8 @@ abstract final class IssuedArabicReceipt {
             row('قبل الضريبة / Subtotal', printed['subtotal_exc_tax']),
             if (_object(receipt['amounts'])['order_discount_minor'] != 0)
               row('الخصم / Discount', printed['discount']),
-            row('الضريبة / VAT', printed['total_tax']),
-            row('الإجمالي / Total', printed['total']),
+            row('الضريبة / VAT', tax),
+            row('الإجمالي / Total', total),
             for (final raw in tenders)
               if (_object(raw)['amount_minor'] case final int minor)
                 row(

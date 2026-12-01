@@ -25,6 +25,29 @@ void main() {
       );
       final bytes = await IssuedArabicReceipt.pdf(receipt);
       expect(ascii.decode(bytes.take(5).toList()), '%PDF-');
+      final printed = Map<String, dynamic>.from(receipt['printed'] as Map)
+        ..remove('total_tax');
+      final normalized = await IssuedArabicReceipt.pdf({
+        ...receipt,
+        'printed': printed,
+      });
+      expect(ascii.decode(normalized.take(5).toList()), '%PDF-');
+      final amounts = Map<String, dynamic>.from(receipt['amounts'] as Map)
+        ..remove('total_tax_minor');
+      await expectLater(
+        IssuedArabicReceipt.pdf({
+          ...receipt,
+          'printed': printed,
+          'amounts': amounts,
+        }),
+        throwsA(
+          isA<IssuedReceiptFieldError>().having(
+            (error) => error.field,
+            'field',
+            'amounts.total_tax_minor',
+          ),
+        ),
+      );
       var logoOmitted = false;
       final withoutLogo = await IssuedArabicReceipt.pdf(
         receipt,
