@@ -3268,6 +3268,7 @@ class Api {
     String? quotationAdvancePayment,
     QuotationAdvanceDraft? quotationAdvance,
     CustomerAdvance? customerAdvance,
+    bool requestKitchenReceipt = false,
   }) async {
     final body = {
       'sells': [
@@ -3385,6 +3386,14 @@ class Api {
     return createSalePayload(
       accessToken: accessToken,
       sell: Map<String, dynamic>.from(body['sells']!.first),
+      requestKitchenReceipt:
+          requestKitchenReceipt &&
+          isKitchenOrder &&
+          status == 'final' &&
+          !isSuspended &&
+          !isQuotation &&
+          !isCreditSale &&
+          paymentMethod?.trim().isNotEmpty == true,
     );
   }
 
@@ -3448,6 +3457,7 @@ class Api {
   Future<Map<String, dynamic>> createSalePayload({
     required String accessToken,
     required Map<String, dynamic> sell,
+    bool requestKitchenReceipt = false,
   }) async {
     late final http.Response response;
     try {
@@ -3457,6 +3467,7 @@ class Api {
             headers: {
               ..._authorizedHeaders(accessToken),
               'Content-Type': 'application/json',
+              if (requestKitchenReceipt) 'X-Connector-Receipt-Version': '1',
             },
             body: jsonEncode({
               'sells': [sell],
@@ -3644,6 +3655,26 @@ class Api {
       );
     }
     return result;
+  }
+
+  Future<Map<String, dynamic>> issuedSaleReceipt(
+    String accessToken, {
+    required String transactionId,
+  }) async {
+    final response = await _client
+        .get(
+          Uri.parse(
+            '${ApiEndPoints.salesUrl}/${Uri.encodeComponent(transactionId)}/receipt',
+          ),
+          headers: _authorizedHeaders(accessToken),
+        )
+        .timeout(const Duration(seconds: 20));
+    final root = _requireObject(response, 'Issued sale receipt');
+    final receipt = _map(_map(root['data'])['receipt']);
+    if (receipt.isEmpty) {
+      throw const ApiException('Invalid issued sale receipt response.');
+    }
+    return receipt;
   }
 
   Future<ZatcaIntegrationStatus> zatcaStatus(String accessToken) async {

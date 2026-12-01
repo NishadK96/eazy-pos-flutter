@@ -7,6 +7,10 @@ on:
         description: Backend API base URL
         required: true
         default: https://eazyerp.co
+      receipt_pilot_layout_id:
+        description: ERP layout ID for the receipt pilot (enter 50 for this client, or leave blank for a regular build)
+        required: false
+        type: string
   push:
     branches: [main]
     tags: ['v*']
@@ -23,6 +27,7 @@ jobs:
     runs-on: windows-latest
     env:
       API_BASE_URL: ${{ inputs.api_base_url || 'https://eazyerp.co' }}
+      RECEIPT_PILOT_LAYOUT_ID: ${{ inputs.receipt_pilot_layout_id }}
 
     steps:
       - name: Checkout repository
@@ -48,7 +53,19 @@ jobs:
 
       - name: Build Windows application
         shell: pwsh
-        run: flutter build windows --release --build-name="${{ steps.version.outputs.name }}" --build-number="${{ github.run_number }}" --dart-define="EAZYERP_BASE_URL=$env:API_BASE_URL" --dart-define=use_arabic=true
+        run: |
+          $pilotArgs = @()
+          if ($env:RECEIPT_PILOT_LAYOUT_ID) {
+            if ($env:RECEIPT_PILOT_LAYOUT_ID -notmatch '^[1-9][0-9]*$') {
+              throw "Receipt pilot layout ID must be a positive integer."
+            }
+            $pilotArgs = @(
+              '--dart-define=CONNECTOR_RECEIPT_PILOT=true',
+              "--dart-define=CONNECTOR_RECEIPT_LAYOUT_ID=$env:RECEIPT_PILOT_LAYOUT_ID"
+            )
+          }
+          flutter build windows --release --build-name="${{ steps.version.outputs.name }}" --build-number="${{ github.run_number }}" --dart-define="EAZYERP_BASE_URL=$env:API_BASE_URL" --dart-define=use_arabic=true @pilotArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install Inno Setup
         shell: pwsh
@@ -87,7 +104,7 @@ jobs:
           retention-days: 30
 
       - name: Publish installer for version tags
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && env.RECEIPT_PILOT_LAYOUT_ID == ''
         uses: softprops/action-gh-release@v2
         with:
           files: dist/Eazy-POS-Setup-${{ steps.version.outputs.installer }}.exe

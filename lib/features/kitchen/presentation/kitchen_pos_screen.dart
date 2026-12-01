@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart' hide Text;
 import 'package:eazy_pos/shared/widgets/localized_text.dart';
 import 'package:flutter/services.dart';
@@ -890,6 +891,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
 
   Future<void> _printBill({
     String? paymentMethod,
+    Map<String, dynamic>? issuedReceipt,
     void Function(String)? recordTiming,
   }) async {
     final transactionId = _savedTransactionId;
@@ -910,6 +912,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           .read(invoiceLayoutControllerProvider.notifier)
           .printSale(
             sale: sale,
+            issuedReceipt: issuedReceipt,
             onPdfReady: recordTiming == null
                 ? null
                 : () => recordTiming('invoice PDF ready'),
@@ -1096,6 +1099,18 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       var transactionId = _savedTransactionId;
       final creatingSale = transactionId == null;
       KitchenJobsResult? saleJobs;
+      Map<String, dynamic>? issuedReceipt;
+      final invoiceLayouts = ref.read(invoiceLayoutControllerProvider.notifier);
+      final requestIssuedReceipt =
+          const bool.fromEnvironment('CONNECTOR_RECEIPT_PILOT') &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.windows &&
+          printCustomerBill &&
+          !customer.isBusiness &&
+          invoiceLayouts.canPilotIssuedReceipt(
+            ref.read(printerControllerProvider).settings,
+            locationId,
+          );
       if (transactionId == null) {
         _pendingClientTransactionId ??= _newClientTransactionId();
         transactionId = await ref
@@ -1104,6 +1119,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
               locationId: locationId,
               cashRegisterId: register.id,
               onPrintJobs: (jobs) => saleJobs = jobs,
+              onIssuedReceipt: requestIssuedReceipt
+                  ? (receipt) => issuedReceipt = receipt
+                  : null,
               customer: customer,
               lines: _lines.values.toList(growable: false),
               clientTransactionId: _pendingClientTransactionId!,
@@ -1147,9 +1165,14 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         );
       }
       if (!mounted) return;
-      if (printCustomerBill) {
+      if (issuedReceipt?['state'] == 'pending') {
+        _show('Payment saved. Receipt pending. Reprint from Sales when ready.');
+      } else if (issuedReceipt?['state'] == 'failed') {
+        _show('Payment saved. The official receipt needs review.');
+      } else if (printCustomerBill) {
         await _printBill(
           paymentMethod: method.code,
+          issuedReceipt: issuedReceipt,
           recordTiming: stopwatch == null ? null : recordTiming,
         );
       }
