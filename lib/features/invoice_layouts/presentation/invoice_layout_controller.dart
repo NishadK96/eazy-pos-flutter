@@ -239,17 +239,21 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             ),
       );
 
-  bool canPilotIssuedReceipt(PrinterSettings settings, String locationId) {
+  String? issuedReceiptRouteBlocker(PrinterSettings settings, String locationId) {
     const layoutId = String.fromEnvironment('CONNECTOR_RECEIPT_LAYOUT_ID');
-    if (layoutId.isEmpty) return false;
+    if (layoutId.isEmpty) return 'build_layout_id_missing';
     final routes = _routesForSale(settings, locationId: locationId);
-    return routes.length == 1 &&
-        routes.single.locationId == locationId &&
-        routes.single.isConfigured &&
-        routes.single.paperFormat == 'thermal_80mm' &&
-        (defaultTargetPlatform != TargetPlatform.android ||
-            routes.single.printerUrl == AndroidBluetoothPrinter.sunmiUrl) &&
-        routes.single.layoutId == layoutId;
+    if (routes.length != 1) return 'enabled_route_count_${routes.length}';
+    final route = routes.single;
+    if (route.locationId != locationId) return 'route_location_mismatch';
+    if (!route.isConfigured) return 'route_not_configured';
+    if (route.paperFormat != 'thermal_80mm') return 'route_not_80mm';
+    if (defaultTargetPlatform == TargetPlatform.android &&
+        route.printerUrl != AndroidBluetoothPrinter.sunmiUrl) {
+      return 'route_not_sunmi';
+    }
+    if (route.layoutId != layoutId) return 'route_layout_mismatch';
+    return null;
   }
 
   Future<bool> printSale({

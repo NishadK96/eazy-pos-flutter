@@ -1114,19 +1114,26 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       KitchenJobsResult? saleJobs;
       Map<String, dynamic>? issuedReceipt;
       final invoiceLayouts = ref.read(invoiceLayoutControllerProvider.notifier);
-      final requestIssuedReceipt =
-          const bool.fromEnvironment('CONNECTOR_RECEIPT_PILOT') &&
-          !kIsWeb &&
-          (defaultTargetPlatform == TargetPlatform.windows ||
-              defaultTargetPlatform == TargetPlatform.android) &&
-          printCustomerBill &&
-          !customer.isBusiness &&
-          invoiceLayouts.canPilotIssuedReceipt(
+      final receiptBlocker = switch ((
+        const bool.fromEnvironment('CONNECTOR_RECEIPT_PILOT'),
+        !kIsWeb &&
+            (defaultTargetPlatform == TargetPlatform.windows ||
+                defaultTargetPlatform == TargetPlatform.android),
+        printCustomerBill,
+        customer.isBusiness,
+      )) {
+        (false, _, _, _) => 'build_flag_disabled',
+        (_, false, _, _) => 'unsupported_platform',
+        (_, _, false, _) => 'customer_print_not_requested',
+        (_, _, _, true) => 'business_customer',
+        _ => invoiceLayouts.issuedReceiptRouteBlocker(
             ref.read(printerControllerProvider).settings,
             locationId,
-          );
+          ),
+      };
+      final requestIssuedReceipt = receiptBlocker == null;
       if (transactionId == null) {
-        recordTiming('sale request opt_in=$requestIssuedReceipt');
+        recordTiming('sale request opt_in=$requestIssuedReceipt reason=${receiptBlocker ?? 'eligible'}');
         _pendingClientTransactionId ??= _newClientTransactionId();
         transactionId = await ref
             .read(kitchenPrintingControllerProvider.notifier)

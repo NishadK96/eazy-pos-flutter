@@ -12,7 +12,7 @@ on:
         required: false
         type: string
   push:
-    branches: [main]
+    branches: [main, codex/windows-receipt-diagnostics]
     tags: ['v*']
 
 permissions:
@@ -27,7 +27,7 @@ jobs:
     runs-on: windows-latest
     env:
       API_BASE_URL: ${{ inputs.api_base_url || 'https://eazyerp.co' }}
-      RECEIPT_PILOT_LAYOUT_ID: ${{ inputs.receipt_pilot_layout_id }}
+      RECEIPT_PILOT_LAYOUT_ID: ${{ inputs.receipt_pilot_layout_id || (github.ref == 'refs/heads/codex/windows-receipt-diagnostics' && '50') || '' }}
 
     steps:
       - name: Checkout repository
