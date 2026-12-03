@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart' hide Text;
 import 'package:eazy_pos/shared/widgets/localized_text.dart';
 import 'package:flutter/services.dart';
