@@ -149,6 +149,7 @@ void main() {
     );
     await tester.tap(productCard);
     await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
     expect(find.text('2 items'), findsOneWidget);
     expect(find.text('No ice'), findsOneWidget);
     expect(find.text('Add note'), findsOneWidget);
@@ -467,45 +468,60 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('order line unit price can be edited', (tester) async {
-    tester.view.physicalSize = const Size(1168, 660);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    container
-        .read(appStoreProvider.notifier)
-        .replaceCatalog(
-          const [_tea],
-          [const Category(id: 'drinks', name: 'Beverages', icon: 'drink')],
-        );
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const MaterialApp(home: Scaffold(body: KitchenPosScreen())),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('kitchen-product-1')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('kitchen-edit-price-1')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey('kitchen-line-price-field')),
-      '12.50',
-    );
-    await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
-    await tester.pumpAndSettle();
-    expect(find.text('Custom price'), findsOneWidget);
-    expect(
-      tester
-          .widget<RiyalAmount>(
-            find.byKey(const ValueKey('kitchen-order-total')),
-          )
-          .minorUnits,
-      1250,
-    );
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'order line unit price can be edited',
+    (tester) async {
+      tester.view.physicalSize = const Size(1168, 660);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container
+          .read(appStoreProvider.notifier)
+          .replaceCatalog(
+            const [_tea],
+            [const Category(id: 'drinks', name: 'Beverages', icon: 'drink')],
+          );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: Scaffold(body: KitchenPosScreen())),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('kitchen-product-1')));
+      await tester.pumpAndSettle();
+      final editPrice = find.byKey(const ValueKey('kitchen-edit-price-1'));
+      final search = find.byType(TextField).first;
+      await tester.showKeyboard(search);
+      await tester.tap(editPrice);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('kitchen-line-price-field')),
+        '12.50',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(find.text('Custom price'), findsOneWidget);
+      expect(
+        tester
+            .widget<RiyalAmount>(
+              find.byKey(const ValueKey('kitchen-order-total')),
+            )
+            .minorUnits,
+        1250,
+      );
+      await tester.showKeyboard(search);
+      await tester.tap(editPrice);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
 }

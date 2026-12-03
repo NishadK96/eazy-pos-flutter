@@ -1948,7 +1948,11 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   void _restoreSearchQuery(String query) {
     _searchController.clear();
     setState(() => _query = '');
-    _searchFocus.requestFocus();
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      _searchFocus.unfocus();
+    } else {
+      _searchFocus.requestFocus();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _searchController.value = TextEditingValue(
@@ -2004,8 +2008,11 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       return;
     }
     await _addProduct(product);
+    if (!mounted) return;
     _barcodeController.clear();
-    _barcodeFocus.requestFocus();
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      _barcodeFocus.requestFocus();
+    }
   }
 
   Widget _contextAction(
@@ -3560,8 +3567,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       _recent.insert(0, product.id);
       if (_recent.length > 12) _recent.removeLast();
     });
-    if (defaultTargetPlatform != TargetPlatform.android ||
-        !product.modifierGroups.any((group) => group.isActive)) {
+    if (defaultTargetPlatform != TargetPlatform.android) {
       _focusProductSearch();
     }
   }
@@ -4649,6 +4655,9 @@ Future<void> _showUnitPriceEditor(
   WidgetRef ref,
   CartLine line,
 ) async {
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
   final controller = TextEditingController(
     text: (line.unitPrice / 100).toStringAsFixed(2),
   );
@@ -4656,12 +4665,14 @@ Future<void> _showUnitPriceEditor(
   final amount = await showDialog<int>(
     context: context,
     builder: (dialogContext) {
+      void close([int? result]) {
+        FocusManager.instance.primaryFocus?.unfocus();
+        Navigator.pop(dialogContext, result);
+      }
+
       void apply() {
         if (!formKey.currentState!.validate()) return;
-        Navigator.pop(
-          dialogContext,
-          (double.parse(controller.text.trim()) * 100).round(),
-        );
+        close((double.parse(controller.text.trim()) * 100).round());
       }
 
       return AlertDialog(
@@ -4694,12 +4705,12 @@ Future<void> _showUnitPriceEditor(
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
+            onPressed: close,
             child: Text(context.tr('Cancel')),
           ),
           if (line.unitPriceOverride != null)
             TextButton(
-              onPressed: () => Navigator.pop(dialogContext, -1),
+              onPressed: () => close(-1),
               child: Text(context.tr('Use default price')),
             ),
           FilledButton(onPressed: apply, child: Text(context.tr('Apply'))),
@@ -4719,6 +4730,9 @@ Future<void> _showGrossDiscountEditor(
   WidgetRef ref,
   AppState state,
 ) async {
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
   var discountType = state.grossDiscountType;
   final controller = TextEditingController(
     text: discountType == 'percentage'
@@ -4981,8 +4995,7 @@ class _RetailProductSelectorState extends State<_RetailProductSelector> {
                   SizedBox(
                     height: compact ? 40 : 48,
                     child: FilledButton.icon(
-                      onPressed: () =>
-                          FocusScope.of(context).requestFocus(FocusNode()),
+                      onPressed: () => FocusManager.instance.primaryFocus?.unfocus(),
                       icon: const Icon(Icons.qr_code_scanner_rounded),
                       label: Text(context.tr('Scan')),
                     ),
@@ -7046,6 +7059,9 @@ class _CurrentOrder extends ConsumerWidget {
     WidgetRef ref,
     AppState state,
   ) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     var discountType = state.grossDiscountType;
     final controller = TextEditingController(
       text: discountType == 'percentage'
@@ -7179,6 +7195,9 @@ class _CurrentOrder extends ConsumerWidget {
     WidgetRef ref,
     CartLine line,
   ) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     final controller = TextEditingController(
       text: line.discount == 0 ? '' : (line.discount / 100).toStringAsFixed(2),
     );

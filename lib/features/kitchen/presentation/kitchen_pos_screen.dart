@@ -662,8 +662,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           : newLine;
       _lines[line.lineId] = line;
     });
-    if (defaultTargetPlatform != TargetPlatform.android ||
-        !product.modifierGroups.any((group) => group.isActive)) {
+    if (defaultTargetPlatform != TargetPlatform.android) {
       _focus.requestFocus();
     }
   }
@@ -1273,6 +1272,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _editGrossDiscount() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     var text = (_grossDiscount / 100).toStringAsFixed(2);
     final amount = await showDialog<int>(
       context: context,
@@ -1354,6 +1356,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _editLinePrice(CartLine line) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     final controller = TextEditingController(
       text: (line.unitPrice / 100).toStringAsFixed(2),
     );
@@ -1361,12 +1366,14 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     final amount = await showDialog<int>(
       context: context,
       builder: (dialogContext) {
+        void close([int? result]) {
+          FocusManager.instance.primaryFocus?.unfocus();
+          Navigator.pop(dialogContext, result);
+        }
+
         void apply() {
           if (!formKey.currentState!.validate()) return;
-          Navigator.pop(
-            dialogContext,
-            (double.parse(controller.text.trim()) * 100).round(),
-          );
+          close((double.parse(controller.text.trim()) * 100).round());
         }
 
         return AlertDialog(
@@ -1396,12 +1403,12 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
+              onPressed: close,
               child: const Text('Cancel'),
             ),
             if (line.unitPriceOverride != null)
               TextButton(
-                onPressed: () => Navigator.pop(dialogContext, -1),
+                onPressed: () => close(-1),
                 child: const Text('Use default price'),
               ),
             FilledButton(onPressed: apply, child: const Text('Apply')),
@@ -3431,6 +3438,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _editAddQuantity() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     var entered = '$_addQuantity';
     final quantity = await showDialog<int>(
       context: context,
@@ -4586,6 +4596,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _editNote() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     final controller = TextEditingController(text: _note);
     final note = await showDialog<String>(
       context: context,
@@ -5218,7 +5231,7 @@ class _KitchenCustomerDialogState extends State<_KitchenCustomerDialog> {
               padding: const EdgeInsets.all(16),
               child: TextField(
                 controller: _search,
-                autofocus: true,
+                autofocus: defaultTargetPlatform != TargetPlatform.android,
                 onChanged: (value) => setState(() => _query = value),
                 decoration: InputDecoration(
                   hintText: 'Search name, business, phone or email',
