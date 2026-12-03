@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
@@ -17,6 +19,9 @@ Future<List<SelectedModifier>?> selectProductModifiers(
       .where((group) => group.isActive)
       .toList(growable: false);
   if (groups.isEmpty) return Future.value(const <SelectedModifier>[]);
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
   return showDialog<List<SelectedModifier>>(
     context: context,
     builder: (_) => _ModifierSelectionDialog(

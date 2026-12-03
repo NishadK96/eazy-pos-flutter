@@ -108,8 +108,10 @@ void main() {
       find.widgetWithText(TextField, 'Preparation instructions for this item'),
       'No ice',
     );
+    expect(tester.testTextInput.isVisible, isTrue);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
     expect(find.text('Edit note'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('kitchen-layout-switcher')));
@@ -144,6 +146,23 @@ void main() {
           )
           .minorUnits,
       1000,
+    );
+    await tester.tap(productCard);
+    await tester.pumpAndSettle();
+    expect(find.text('2 items'), findsOneWidget);
+    expect(find.text('No ice'), findsOneWidget);
+    expect(find.text('Add note'), findsOneWidget);
+
+    await tester.tap(productCard);
+    await tester.pumpAndSettle();
+    expect(find.text('2 items'), findsOneWidget);
+    expect(
+      tester
+          .widget<RiyalAmount>(
+            find.byKey(const ValueKey('kitchen-order-total')),
+          )
+          .minorUnits,
+      3000,
     );
     expect(
       (await SharedPreferences.getInstance()).getBool(
@@ -233,8 +252,12 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      await tester.showKeyboard(find.byType(TextField).first);
+      expect(tester.testTextInput.isVisible, isTrue);
       await addLargeTea();
+      expect(tester.testTextInput.isVisible, isFalse);
       await addLargeTea();
+      expect(tester.testTextInput.isVisible, isFalse);
 
       expect(find.text('2 items'), findsOneWidget);
       expect(
@@ -247,6 +270,7 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
   );
 
   for (final size in [

@@ -3560,7 +3560,10 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       _recent.insert(0, product.id);
       if (_recent.length > 12) _recent.removeLast();
     });
-    _focusProductSearch();
+    if (defaultTargetPlatform != TargetPlatform.android ||
+        !product.modifierGroups.any((group) => group.isActive)) {
+      _focusProductSearch();
+    }
   }
 
   bool _canSell(Product product) {

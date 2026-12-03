@@ -639,14 +639,32 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       // This lets the cashier add the same product again with its own choices.
       instanceId: modifiers.isEmpty ? null : _newLineInstanceId(product.id),
     );
-    final lineId = newLine.lineId;
     setState(() {
-      final old = _lines[lineId];
-      _lines[lineId] = old == null
-          ? newLine
-          : old.copyWith(quantity: old.quantity + _addQuantity);
+      final mergeTarget = modifiers.isEmpty
+          ? _lines.values
+                .where(
+                  (line) =>
+                      line.product.id == product.id &&
+                      line.modifiers.isEmpty &&
+                      line.itemNote.trim().isEmpty,
+                )
+                .firstOrNull
+          : null;
+      if (mergeTarget != null) {
+        _lines[mergeTarget.lineId] = mergeTarget.copyWith(
+          quantity: mergeTarget.quantity + newLine.quantity,
+        );
+        return;
+      }
+      final line = _lines.containsKey(newLine.lineId)
+          ? newLine.copyWith(instanceId: _newLineInstanceId(product.id))
+          : newLine;
+      _lines[line.lineId] = line;
     });
-    _focus.requestFocus();
+    if (defaultTargetPlatform != TargetPlatform.android ||
+        !product.modifierGroups.any((group) => group.isActive)) {
+      _focus.requestFocus();
+    }
   }
 
   Future<void> _editModifiers(CartLine line) async {
@@ -1295,6 +1313,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _editItemNote(CartLine line) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     final controller = TextEditingController(text: line.itemNote);
     final note = await showDialog<String>(
       context: context,
@@ -1314,7 +1335,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            onPressed: () {
+              FocusManager.instance.primaryFocus?.unfocus();
+              Navigator.pop(dialogContext, controller.text);
+            },
             child: const Text('Save'),
           ),
         ],
