@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -15,6 +16,9 @@ class IssuedReceiptFieldError implements Exception {
 /// Renders the saved Connector snapshot without consulting the cart or
 /// rebuilding any fiscal values.
 abstract final class IssuedArabicReceipt {
+  static Future<pw.Font>? _arabicFont;
+  static Future<pw.Font>? _arabicBoldFont;
+
   static Map<String, dynamic> _object(Object? value) =>
       value is Map<String, dynamic> ? value : const {};
 
@@ -105,25 +109,80 @@ abstract final class IssuedArabicReceipt {
     }
 
     final document = pw.Document(theme: await PdfFonts.arabicTheme());
-    pw.Widget label(Object? value) => PdfFonts.text(
-      value?.toString() ?? '',
-      style: const pw.TextStyle(fontSize: 8),
-    );
+    final arabicFont = await (_arabicFont ??= rootBundle
+        .load('assets/fonts/Almarai-Regular.ttf')
+        .then(pw.Font.ttf));
+    final arabicBoldFont = await (_arabicBoldFont ??= rootBundle
+        .load('assets/fonts/Almarai-Bold.ttf')
+        .then(pw.Font.ttf));
+    pw.Widget label(Object? value, {bool bold = false}) {
+      final textStyle = pw.TextStyle(
+        fontSize: 8,
+        fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+      );
+      final text = (value?.toString() ?? '').replaceAll('﷼', ' ريال');
+      final runs = _directionalRuns(text);
+      pw.Widget render(String run) => PdfFonts.containsArabic(run)
+          ? pw.Text(
+              run,
+              textDirection: pw.TextDirection.rtl,
+              style: textStyle.copyWith(
+                font: bold ? arabicBoldFont : arabicFont,
+              ),
+            )
+          : PdfFonts.text(run, style: textStyle);
+      if (runs.length < 2) return render(text);
+      return pw.Wrap(
+        spacing: 3,
+        children: [for (final run in runs) render(run)],
+      );
+    }
+
     pw.Widget row(Object? name, Object? value) => pw.Padding(
       padding: const pw.EdgeInsets.symmetric(vertical: 2),
       child: pw.Row(
         mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
         children: [
           pw.Flexible(child: label(name)),
-          label(value),
+          pw.SizedBox(width: 4),
+          pw.Flexible(
+            child: pw.Align(
+              alignment: pw.Alignment.centerRight,
+              child: label(value),
+            ),
+          ),
         ],
       ),
     );
 
-    pw.Widget line(Map<String, dynamic> item) => row(
-      "${item['quantity']} × ${item['name']} ${item['variation'] ?? ''}",
-      item['line_total'],
+    pw.Widget heading(String ar, String en) =>
+        pw.Column(children: [label(ar, bold: true), label(en, bold: true)]);
+    pw.Widget itemRow(List<pw.Widget> cells) => pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 3),
+      child: pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < cells.length; i++)
+            pw.Expanded(
+              flex: i == 4 ? 5 : 2,
+              child: pw.Center(child: cells[i]),
+            ),
+        ],
+      ),
     );
+    pw.Widget line(Map<String, dynamic> item, {int? position}) => itemRow([
+      label(item['line_total']),
+      label(item['tax']),
+      label(item['unit_price_exc_tax']),
+      label(item['quantity']),
+      label(
+        "${position == null ? '' : '$position '}${item['name']} ${item['variation'] ?? ''}",
+      ),
+    ]);
+    pw.Widget centered(Object? value) => pw.Center(child: label(value));
+    final issuedAt = RegExp(
+      r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2}:\d{2})',
+    ).firstMatch(receipt['issue_datetime']?.toString() ?? '');
 
     document.addPage(
       pw.Page(
@@ -148,24 +207,51 @@ abstract final class IssuedArabicReceipt {
               'phone',
               'address',
             ])
-              if (visibility[field] == true)
+              if (visibility[field] == true) ...[
+                if (field == 'vat_number') ...[
+                  centered(
+                    printed['document_title_ar'] ?? 'فاتورة ضريبية مبسطة',
+                  ),
+                  centered(
+                    printed['document_title_en'] ?? 'SIMPLIFIED TAX INVOICE',
+                  ),
+                  centered('VAT الرقم الضريبي'),
+                ],
                 pw.Center(
                   child: label(switch (field) {
                     'business_name' =>
                       identity['business_name_ar'] ?? identity[field],
                     'address' => identity['address_ar'] ?? identity[field],
-                    'vat_number' => 'VAT ${identity[field]}',
+                    'crn' => '${identity[field]} CRN السجل التجاري',
+                    'phone' => '${identity[field]} Tel الهاتف',
                     _ => identity[field],
                   }),
                 ),
+              ],
             pw.Divider(),
-            row(printed['document_title_ar'], receipt['official_invoice_no']),
-            row('التاريخ / Date', printed['invoice_date']),
+            centered('$invoiceNo Invoice No. رقم الفاتورة'),
+            centered(
+              issuedAt == null
+                  ? printed['invoice_date']
+                  : '${issuedAt[3]}/${issuedAt[2]}/${issuedAt[1]} Date تاريخ الفاتورة',
+            ),
+            if (issuedAt != null) centered('${issuedAt[4]} Time وقت البيع'),
+            if (printed['added_by'] case final String cashier
+                when cashier.trim().isNotEmpty)
+              centered('$cashier Cashier البائع'),
+            pw.Divider(),
             if (printed['customer_display_name']?.toString().isNotEmpty == true)
-              row('العميل / Customer', printed['customer_display_name']),
+              centered("${printed['customer_display_name']} Cust العميل"),
             pw.Divider(),
-            for (final raw in lines) ...[
-              line(_object(raw)),
+            itemRow([
+              heading('الإجمالي', 'Total'),
+              heading('الضريبة', 'Tax'),
+              heading('السعر', 'Price'),
+              heading('الكمية', 'Qty'),
+              heading('المنتج', 'Item #'),
+            ]),
+            for (final (index, raw) in lines.indexed) ...[
+              line(_object(raw), position: index + 1),
               if (_object(raw)['modifiers'] case final List modifiers)
                 for (final modifier in modifiers)
                   pw.Padding(
@@ -174,11 +260,12 @@ abstract final class IssuedArabicReceipt {
                   ),
             ],
             pw.Divider(),
-            row('قبل الضريبة / Subtotal', printed['subtotal_exc_tax']),
-            if (_object(receipt['amounts'])['order_discount_minor'] != 0)
-              row('الخصم / Discount', printed['discount']),
-            row('الضريبة / VAT', tax),
-            row('الإجمالي / Total', total),
+            centered('${lines.length} عدد الأصناف'),
+            row(printed['subtotal_exc_tax'], 'Sub السعر'),
+            row(printed['discount'], 'Disc الخصم'),
+            row(tax, 'VAT الضريبة'),
+            pw.Divider(),
+            row(total, 'Total الإجمالي شامل الضريبة'),
             for (final raw in tenders)
               if (_object(raw)['amount_minor'] case final int minor)
                 row(
@@ -198,10 +285,31 @@ abstract final class IssuedArabicReceipt {
                 height: 90,
               ),
             ),
+            pw.Divider(),
+            centered('شكراً لتعاملكم معنا'),
           ],
         ),
       ),
     );
     return document.save();
+  }
+
+  // The PDF renderer applies a single direction per text widget. Keep
+  // Latin words and complete numeric groups out of Arabic text widgets.
+  static List<String> _directionalRuns(String text) {
+    final tokens = RegExp(r'\S+').allMatches(text);
+    final runs = <String>[];
+    bool? rtl;
+    for (final match in tokens) {
+      final token = match.group(0)!;
+      final isRtl = PdfFonts.containsArabic(token);
+      if (rtl == isRtl) {
+        runs[runs.length - 1] += ' $token';
+      } else {
+        runs.add(token);
+        rtl = isRtl;
+      }
+    }
+    return runs;
   }
 }
