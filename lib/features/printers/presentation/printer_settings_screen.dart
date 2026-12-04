@@ -498,11 +498,18 @@ class _InvoicePrintRoutesPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final value = catalog;
-    if (value == null || value.layouts.isEmpty) return const SizedBox.shrink();
+    if (value == null) return const SizedBox.shrink();
     const formatOrder = ['a4', 'thermal_80mm', 'thermal_58mm'];
-    final formats = formatOrder
+    final savedRoutes = {
+      for (final route in settings.invoicePrintRoutes.values)
+        if (route.locationId == value.locationId &&
+            route.documentType == value.documentType)
+          route.paperFormat: route,
+    };
+    final formats = {...formatOrder, ...savedRoutes.keys}
         .where(
           (format) =>
+              savedRoutes.containsKey(format) ||
               value.layouts.any((layout) => layout.paperFormat == format),
         )
         .toList(growable: false);
@@ -557,12 +564,7 @@ class _InvoicePrintRoutesPanel extends StatelessWidget {
                       final layouts = value.layouts
                           .where((layout) => layout.paperFormat == format)
                           .toList(growable: false);
-                      final routeKey = InvoicePrintRoute.routeKey(
-                        value.locationId,
-                        value.documentType,
-                        format,
-                      );
-                      final existing = settings.invoicePrintRoutes[routeKey];
+                      final existing = savedRoutes[format];
                       final route =
                           existing ??
                           InvoicePrintRoute(
@@ -655,7 +657,9 @@ class _InvoicePrintRouteCard extends StatelessWidget {
         availablePrinters.any((item) => item.url == route.printerUrl)
         ? route.printerUrl
         : null;
-    final ready = route.layoutId.isNotEmpty && route.printerUrl.isNotEmpty;
+    final layoutUnavailable =
+        layouts.isEmpty || (route.layoutId.isNotEmpty && selectedLayout == null);
+    final ready = selectedLayout != null && selectedPrinter != null;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -688,8 +692,9 @@ class _InvoicePrintRouteCard extends StatelessWidget {
               ),
               Switch.adaptive(
                 value: route.enabled,
-                onChanged: (enabled) =>
-                    onChanged(route.copyWith(enabled: enabled)),
+                onChanged: layoutUnavailable && !route.enabled
+                    ? null
+                    : (enabled) => onChanged(route.copyWith(enabled: enabled)),
               ),
             ],
           ),
@@ -785,7 +790,9 @@ class _InvoicePrintRouteCard extends StatelessWidget {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  !route.enabled
+                  layoutUnavailable
+                      ? 'ERP layout unavailable'
+                      : !route.enabled
                       ? 'Route disabled'
                       : ready
                       ? 'Ready for automatic printing'
