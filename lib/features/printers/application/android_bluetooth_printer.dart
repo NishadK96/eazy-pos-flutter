@@ -66,29 +66,88 @@ class AndroidBluetoothPrinter {
     final output = BytesBuilder(copy: false)..add([0x1b, 0x40]);
     var pages = 0;
     await for (final page in Printing.raster(pdf, dpi: 203)) {
-      final png = img.decodePng(await page.toPng());
-      if (png == null)
-        throw StateError(
-          'Could not render the receipt for Bluetooth printing.',
-        );
-      final cropped = trimTrailingWhitespace(png);
-      final bitmap = strengthenThermalBitmap(
-        fitToThermalCanvas(cropped, width),
-      );
-      output.add(rasterCommands(bitmap));
+      output.add(_encodePdfRaster(page, width));
       pages++;
     }
     if (pages == 0) throw StateError('The receipt has no printable pages.');
     // Feed past the cutter and request a full cut. Printers without an
     // automatic cutter safely ignore the final GS V command.
     output.add([0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00]);
+    final bytes = output.takeBytes();
     final printed = await _channel.invokeMethod<bool>('printBytes', {
       'transport': usb ? 'usb' : 'bluetooth',
       'address': address,
-      'bytes': output.takeBytes(),
+      'bytes': bytes,
     });
     return printed == true;
   }
+
+  static Uint8List _encodePdfRaster(PdfRaster page, int targetWidth) {
+    var pixels = page.pixels;
+    var width = page.width;
+    var height = page.height;
+    var left = width;
+    var right = -1;
+    var bottom = -1;
+    for (var y = 0, offset = 0; y < height; y++) {
+      for (var x = 0; x < width; x++, offset += 4) {
+        if (_isInk(pixels, offset, 0.96 * 255)) {
+          if (x < left) left = x;
+          if (x > right) right = x;
+          bottom = y;
+        }
+      }
+    }
+
+    var contentWidth = 0;
+    if (right >= 0) {
+      left = (left - 8).clamp(0, width - 1);
+      right = (right + 8).clamp(left, width - 1);
+      height = (bottom + 33).clamp(1, height);
+      contentWidth = right - left + 1;
+      if (contentWidth > targetWidth) {
+        final crop = img.Image.fromBytes(
+          width: contentWidth,
+          height: height,
+          bytes: pixels.buffer,
+          bytesOffset: pixels.offsetInBytes + left * 4,
+          rowStride: width * 4,
+          order: img.ChannelOrder.rgba,
+        );
+        final resized = img.copyResize(
+          crop,
+          width: targetWidth,
+          interpolation: img.Interpolation.linear,
+        );
+        pixels = resized.getBytes(order: img.ChannelOrder.rgba);
+        width = contentWidth = resized.width;
+        height = resized.height;
+        left = 0;
+      }
+    }
+
+    final padding = (targetWidth - contentWidth) ~/ 2;
+    return _rasterBlocks(targetWidth, height, (top, rows, bytesPerRow) {
+      final block = Uint8List(bytesPerRow * rows);
+      for (var y = 0; y < rows; y++) {
+        var source = ((top + y) * width + left) * 4;
+        for (var x = 0; x < contentWidth; x++, source += 4) {
+          if (_isInk(pixels, source, 0.76 * 255)) {
+            final dest = x + padding;
+            block[y * bytesPerRow + (dest >> 3)] |= 0x80 >> (dest & 7);
+          }
+        }
+      }
+      return block;
+    });
+  }
+
+  static bool _isInk(Uint8List pixels, int offset, double cutoff) =>
+      pixels[offset + 3] >= 128 &&
+      (pixels[offset] * 0.299 +
+              pixels[offset + 1] * 0.587 +
+              pixels[offset + 2] * 0.114) <
+          cutoff;
 
   /// Removes the unused fixed-height PDF area below the last visible element.
   ///
@@ -210,11 +269,29 @@ class AndroidBluetoothPrinter {
   }
 
   /// GS v 0 raster blocks, capped so portable printers need little buffer.
-  static Uint8List rasterCommands(img.Image bitmap) {
-    final bytesPerRow = (bitmap.width + 7) ~/ 8;
+  static Uint8List rasterCommands(img.Image bitmap) =>
+      _rasterBlocks(bitmap.width, bitmap.height, (top, rows, bytesPerRow) {
+        final pixels = Uint8List(bytesPerRow * rows);
+        for (var y = 0; y < rows; y++) {
+          for (var x = 0; x < bitmap.width; x++) {
+            final pixel = bitmap.getPixel(x, top + y);
+            final dark =
+                pixel.aNormalized >= 0.5 && pixel.luminanceNormalized < 0.66;
+            if (dark) pixels[y * bytesPerRow + (x >> 3)] |= 0x80 >> (x & 7);
+          }
+        }
+        return pixels;
+      });
+
+  static Uint8List _rasterBlocks(
+    int width,
+    int height,
+    Uint8List Function(int top, int rows, int bytesPerRow) encodeRows,
+  ) {
+    final bytesPerRow = (width + 7) ~/ 8;
     final output = BytesBuilder(copy: false);
-    for (var top = 0; top < bitmap.height; top += 128) {
-      final rows = (bitmap.height - top).clamp(0, 128);
+    for (var top = 0; top < height; top += 128) {
+      final rows = (height - top).clamp(0, 128);
       output.add([
         0x1d,
         0x76,
@@ -225,16 +302,7 @@ class AndroidBluetoothPrinter {
         rows & 0xff,
         (rows >> 8) & 0xff,
       ]);
-      final pixels = Uint8List(bytesPerRow * rows);
-      for (var y = 0; y < rows; y++) {
-        for (var x = 0; x < bitmap.width; x++) {
-          final pixel = bitmap.getPixel(x, top + y);
-          final dark =
-              pixel.aNormalized >= 0.5 && pixel.luminanceNormalized < 0.66;
-          if (dark) pixels[y * bytesPerRow + (x >> 3)] |= 0x80 >> (x & 7);
-        }
-      }
-      output.add(pixels);
+      output.add(encodeRows(top, rows, bytesPerRow));
     }
     return output.takeBytes();
   }
