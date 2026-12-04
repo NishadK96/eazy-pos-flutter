@@ -115,9 +115,10 @@ abstract final class IssuedArabicReceipt {
     final arabicBoldFont = await (_arabicBoldFont ??= rootBundle
         .load('assets/fonts/Almarai-Bold.ttf')
         .then(pw.Font.ttf));
-    pw.Widget label(Object? value, {bool bold = false}) {
+    pw.Widget label(Object? value, {bool bold = true, double size = 10}) {
       final textStyle = pw.TextStyle(
-        fontSize: 8,
+        fontSize: size,
+        color: PdfColors.black,
         fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
       );
       final text = (value?.toString() ?? '').replaceAll('﷼', ' ريال');
@@ -138,25 +139,26 @@ abstract final class IssuedArabicReceipt {
       );
     }
 
-    pw.Widget row(Object? name, Object? value) => pw.Padding(
-      padding: const pw.EdgeInsets.symmetric(vertical: 2),
-      child: pw.Row(
-        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-        children: [
-          pw.Flexible(child: label(name)),
-          pw.SizedBox(width: 4),
-          pw.Flexible(
-            child: pw.Align(
-              alignment: pw.Alignment.centerRight,
-              child: label(value),
-            ),
+    pw.Widget row(Object? name, Object? value, {double size = 10}) =>
+        pw.Padding(
+          padding: const pw.EdgeInsets.symmetric(vertical: 3),
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Flexible(child: label(name, size: size)),
+              pw.SizedBox(width: 4),
+              pw.Flexible(
+                child: pw.Align(
+                  alignment: pw.Alignment.centerRight,
+                  child: label(value, size: size),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
-    );
+        );
 
     pw.Widget heading(String ar, String en) =>
-        pw.Column(children: [label(ar, bold: true), label(en, bold: true)]);
+        pw.Column(children: [label(ar, size: 9), label(en, size: 9)]);
     pw.Widget itemRow(List<pw.Widget> cells) => pw.Padding(
       padding: const pw.EdgeInsets.symmetric(vertical: 3),
       child: pw.Row(
@@ -164,17 +166,17 @@ abstract final class IssuedArabicReceipt {
         children: [
           for (var i = 0; i < cells.length; i++)
             pw.Expanded(
-              flex: i == 4 ? 5 : 2,
+              flex: const [28, 18, 24, 17, 43][i],
               child: pw.Center(child: cells[i]),
             ),
         ],
       ),
     );
     pw.Widget line(Map<String, dynamic> item, {int? position}) => itemRow([
-      label(item['line_total']),
-      label(item['tax']),
-      label(item['unit_price_exc_tax']),
-      label(item['quantity']),
+      label(item['line_total'], size: 9),
+      label(item['tax'], size: 9),
+      label(item['unit_price_exc_tax'], size: 9),
+      label(item['quantity'], size: 9),
       label(
         "${position == null ? '' : '$position '}${item['name']} ${item['variation'] ?? ''}",
       ),
@@ -265,7 +267,7 @@ abstract final class IssuedArabicReceipt {
             row(printed['discount'], 'Disc الخصم'),
             row(tax, 'VAT الضريبة'),
             pw.Divider(),
-            row(total, 'Total الإجمالي شامل الضريبة'),
+            row(total, 'Total الإجمالي شامل الضريبة', size: 12),
             for (final raw in tenders)
               if (_object(raw)['amount_minor'] case final int minor)
                 row(
@@ -278,11 +280,14 @@ abstract final class IssuedArabicReceipt {
                 ),
             pw.SizedBox(height: 8),
             pw.Center(
-              child: pw.BarcodeWidget(
-                barcode: pw.Barcode.qrCode(),
-                data: qr,
-                width: 90,
-                height: 90,
+              child: pw.Padding(
+                padding: const pw.EdgeInsets.all(8),
+                child: pw.BarcodeWidget(
+                  barcode: pw.Barcode.qrCode(),
+                  data: qr,
+                  width: 90,
+                  height: 90,
+                ),
               ),
             ),
             pw.Divider(),
