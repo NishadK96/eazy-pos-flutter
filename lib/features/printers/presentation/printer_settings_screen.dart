@@ -498,12 +498,15 @@ class _InvoicePrintRoutesPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final value = catalog;
-    if (value == null || value.layouts.isEmpty) return const SizedBox.shrink();
+    if (value == null) return const SizedBox.shrink();
     const formatOrder = ['a4', 'thermal_80mm', 'thermal_58mm'];
     final formats = formatOrder
         .where(
           (format) =>
-              value.layouts.any((layout) => layout.paperFormat == format),
+              value.layouts.any((layout) => layout.paperFormat == format) ||
+              settings.invoicePrintRoutes.containsKey(
+                InvoicePrintRoute.routeKey(value.locationId, value.documentType, format),
+              ),
         )
         .toList(growable: false);
     if (formats.isEmpty) return const SizedBox.shrink();
