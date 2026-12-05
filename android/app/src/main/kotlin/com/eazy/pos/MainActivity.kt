@@ -23,6 +23,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.util.UUID
 
 class MainActivity : FlutterActivity() {
+    private var rearDisplay: RearDisplayController? = null
     private val channelName = "com.eazy.pos/bluetooth_printer"
     private val usbPermissionAction = "com.eazy.pos.USB_PRINTER_PERMISSION"
     private val connectPermissionRequest = 3017
@@ -58,6 +59,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        rearDisplay = RearDisplayController(this, flutterEngine.dartExecutor.binaryMessenger)
         registerUsbPermissionReceiver()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
@@ -320,7 +322,19 @@ class MainActivity : FlutterActivity() {
         usbReceiverRegistered = true
     }
 
+    override fun onStart() {
+        super.onStart()
+        rearDisplay?.start()
+    }
+
+    override fun onStop() {
+        rearDisplay?.stop()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        rearDisplay?.dispose()
+        rearDisplay = null
         if (usbReceiverRegistered) {
             unregisterReceiver(usbPermissionReceiver)
             usbReceiverRegistered = false

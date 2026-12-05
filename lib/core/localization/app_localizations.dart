@@ -1361,6 +1361,17 @@ const Map<String, String> _ar = {
   'All local records are synchronized': 'تمت مزامنة جميع السجلات المحلية',
   'Pending': 'معلق',
   'Total': 'الإجمالي',
+  'Your order': 'طلبك',
+  'Customer display': 'شاشة العميل',
+  'Live rear display': 'شاشة العميل المباشرة',
+  'Preview rear display': 'معاينة شاشة العميل',
+  'Rear display preview unavailable': 'معاينة شاشة العميل غير متاحة',
+  'Show the live cart on the rear screen.':
+      'عرض السلة مباشرةً على الشاشة الخلفية.',
+  'Show the cart and total after an order on this device.':
+      'عرض السلة والإجمالي بعد الطلب على هذا الجهاز.',
+  'Customer display setting unavailable': 'إعداد شاشة العميل غير متاح',
+  'Unable to save customer display setting.': 'تعذّر حفظ إعداد شاشة العميل.',
   'Tax': 'الضريبة',
   'Configure your business and connected services.':
       'إعداد نشاطك التجاري والخدمات المتصلة.',

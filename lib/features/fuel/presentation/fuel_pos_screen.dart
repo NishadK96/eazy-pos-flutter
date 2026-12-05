@@ -16,6 +16,7 @@ import '../../pos/pos_screen.dart' show showPosCustomerSelector;
 import '../../printers/application/printer_controller.dart';
 import '../../settings/application/payment_method_settings_controller.dart';
 import '../../store/app_store.dart';
+import '../../pos/customer_display.dart';
 import '../../../shared/widgets/localized_text.dart';
 import '../domain/fuel_calculation.dart';
 
@@ -442,6 +443,12 @@ class _FuelPosScreenState extends ConsumerState<FuelPosScreen> {
           ),
         );
       }
+      if (!mounted) return;
+      await showCustomerDisplay(
+        Navigator.of(context, rootNavigator: true),
+        completedSale,
+      );
+      if (!mounted) return;
       try {
         await ref
             .read(backendControllerProvider.notifier)

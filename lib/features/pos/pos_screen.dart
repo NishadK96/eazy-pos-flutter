@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart' hide Text;
 import 'package:eazy_pos/shared/widgets/localized_text.dart';
 import 'package:flutter/foundation.dart'
@@ -27,6 +29,8 @@ import '../store/app_store.dart';
 import '../settings/application/payment_method_settings_controller.dart';
 import '../settings/application/order_type_settings_controller.dart';
 import '../zatca/presentation/zatca_controller.dart';
+import 'customer_display.dart';
+import 'rear_customer_display.dart';
 
 bool get _autofocusDialogSearch => switch (defaultTargetPlatform) {
   TargetPlatform.windows ||
@@ -215,6 +219,7 @@ class PosScreen extends ConsumerStatefulWidget {
 }
 
 class _PosScreenState extends ConsumerState<PosScreen> {
+  final _rearDisplay = RearCustomerDisplay();
   final _searchController = TextEditingController();
   final _barcodeController = TextEditingController();
   final _quantityController = TextEditingController(text: '1');
@@ -242,6 +247,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
 
   @override
   void dispose() {
+    _rearDisplay.dispose();
     FocusManager.instance.removeEarlyKeyEventHandler(_handleEarlyCartKey);
     _searchController.dispose();
     _barcodeController.dispose();
@@ -257,6 +263,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appStoreProvider);
+    _rearDisplay.update(state.cart, state.cartTotal, arabic: context.isArabic);
     final orderTypes = ref.watch(orderTypeSettingsProvider).apply();
     final selectedOrderType = ref.watch(_retailOrderTypeProvider);
     if (orderTypes.isNotEmpty &&
@@ -569,7 +576,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 width: _orderPanelWidth.clamp(320.0, width - 560.0),
                 child: Column(
                   children: [
-                    Expanded(child: const _CurrentOrder(retailPanel: true)),
+                    Expanded(
+                      child: _CurrentOrder(
+                        retailPanel: true,
+                        rearDisplay: _rearDisplay,
+                      ),
+                    ),
                     const SizedBox(height: 4),
                     Align(
                       alignment: AlignmentDirectional.centerEnd,
@@ -1010,7 +1022,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         ),
         child: FractionallySizedBox(
           heightFactor: .92,
-          child: const _CurrentOrder(retailPanel: true),
+          child: _CurrentOrder(retailPanel: true, rearDisplay: _rearDisplay),
         ),
       ),
     );
@@ -5180,8 +5192,9 @@ class _PaneResizeHandle extends StatelessWidget {
 }
 
 class _CurrentOrder extends ConsumerWidget {
-  const _CurrentOrder({this.retailPanel = false});
+  const _CurrentOrder({this.retailPanel = false, this.rearDisplay});
   final bool retailPanel;
+  final RearCustomerDisplay? rearDisplay;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -8454,8 +8467,11 @@ class _CurrentOrder extends ConsumerWidget {
                 : availableOrderTypes.firstOrNull?.code,
           );
       if (!sheetContext.mounted) return;
+      final navigator = Navigator.of(sheetContext, rootNavigator: true);
+      rearDisplay?.complete(sale, arabic: isArabic);
       Navigator.pop(sheetContext);
       router.go('/pos');
+      unawaited(showCustomerDisplay(navigator, sale));
       final printerState = ref.read(printerControllerProvider);
       messenger.showSnackBar(
         SnackBar(
@@ -8680,8 +8696,11 @@ class _CurrentOrder extends ConsumerWidget {
                 : availableOrderTypes.firstOrNull?.code,
           );
       if (!sheetContext.mounted) return;
+      final navigator = Navigator.of(sheetContext, rootNavigator: true);
+      rearDisplay?.complete(sale, arabic: isArabic);
       Navigator.pop(sheetContext);
       router.go('/pos');
+      unawaited(showCustomerDisplay(navigator, sale));
       final printerState = ref.read(printerControllerProvider);
       if (!printerState.settings.posPrintingEnabled) {
         messenger.showSnackBar(

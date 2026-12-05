@@ -1,0 +1,125 @@
+import 'package:eazy_pos/core/utils/money.dart';
+import 'package:eazy_pos/features/pos/customer_display.dart';
+import 'package:eazy_pos/features/pos/rear_customer_display.dart';
+import 'package:eazy_pos/shared/models/entities.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  testWidgets('customer display is opt-in and shows the saved order total', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('com.eazy.pos/customer_display');
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return switch (call.method) {
+        'isShowing' || 'preview' => true,
+        _ => null,
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.binding.setSurfaceSize(const Size(320, 320));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const product = Product(
+      id: '1',
+      variationId: '1',
+      name: 'Coffee',
+      sku: 'COFFEE',
+      barcode: '',
+      categoryId: '',
+      purchasePrice: 0,
+      sellingPrice: 1000,
+      stock: 10,
+      minimumStock: 0,
+    );
+    final now = DateTime.now();
+    final sale = Sale(
+      localId: '1',
+      invoiceNo: '1',
+      createdAt: now,
+      updatedAt: now,
+      customer: const Customer(id: '1', name: 'Private customer name'),
+      items: List.filled(20, const CartLine(product: product, quantity: 1.5)),
+      paymentMethod: 'cash',
+      total: 29999,
+      tax: 0,
+      discount: 1,
+      syncStatus: SyncStatus.synced,
+    );
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        home: const Scaffold(
+          body: SingleChildScrollView(child: CustomerDisplaySetting()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await showCustomerDisplay(navigator.currentState!, sale);
+    expect(find.text('Your order'), findsNothing);
+
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Customer display'));
+    await tester.pumpAndSettle();
+    final display = showCustomerDisplay(navigator.currentState!, sale);
+    await tester.pumpAndSettle();
+    expect(find.text('Your order'), findsOneWidget);
+    expect(find.text('Coffee'), findsWidgets);
+    expect(find.text('×1.5'), findsWidgets);
+    expect(find.text(money(sale.total)), findsOneWidget);
+    expect(find.text('Private customer name'), findsNothing);
+    await tester.drag(find.byType(ListView), const Offset(0, -260));
+    await tester.pumpAndSettle();
+    expect(find.text(money(sale.total)), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    await display;
+    expect(find.text('Customer display'), findsOneWidget);
+    final previewButton = find.text('Preview rear display');
+    await tester.ensureVisible(previewButton);
+    await tester.tap(previewButton);
+    await tester.pumpAndSettle();
+    final preview = calls.singleWhere((call) => call.method == 'preview');
+    expect(preview.arguments, {'arabic': false});
+
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setBool(rearCustomerDisplayKey, true);
+    final rearDisplay = RearCustomerDisplay();
+    rearDisplay.update(sale.items.take(1).toList(), sale.total, arabic: false);
+    tester.binding.scheduleFrame();
+    await tester.pumpAndSettle();
+    final snapshot = calls.singleWhere((call) => call.method == 'update');
+    expect(snapshot.arguments['total'], money(sale.total));
+    expect(snapshot.arguments['items'], [
+      {'name': 'Coffee', 'quantity': '1.5'},
+    ]);
+    await showCustomerDisplay(navigator.currentState!, sale);
+    expect(find.text('Your order'), findsNothing);
+
+    rearDisplay.complete(sale, arabic: false);
+    rearDisplay.update(const [], 0, arabic: false);
+    await tester.pumpAndSettle();
+    expect(calls.last.arguments['total'], money(sale.total));
+    expect(calls.last.arguments['items'], hasLength(20));
+
+    rearDisplay.update(sale.items.take(1).toList(), 1500, arabic: false);
+    await tester.pumpAndSettle();
+    expect(calls.last.arguments['total'], money(1500));
+    expect(calls.last.arguments['items'], hasLength(1));
+
+    rearDisplay.update(const [], 0, arabic: false);
+    await tester.pumpAndSettle();
+    expect(calls.last.arguments['items'], isEmpty);
+
+    rearDisplay.dispose();
+    await tester.pumpAndSettle();
+    expect(calls.last.method, 'clear');
+  });
+}

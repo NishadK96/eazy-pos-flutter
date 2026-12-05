@@ -18,6 +18,8 @@ import '../../../shared/widgets/product_card_style_picker.dart';
 import '../../../shared/widgets/modifier_selection_dialog.dart';
 import '../../../shared/widgets/ui.dart' show ProductImage;
 import '../../store/app_store.dart';
+import '../../pos/customer_display.dart';
+import '../../pos/rear_customer_display.dart';
 import '../../auth/auth_controller.dart';
 import '../../backend/presentation/backend_controller.dart';
 import '../../cash_register/domain/cash_register_entities.dart';
@@ -597,15 +599,19 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           ? 'Offline sale'
           : 'Offline paid sale'} ${sale.invoiceNo} saved successfully on this device. It will sync automatically when the connection returns. No kitchen ticket has printed yet.',
     );
+    if (resetOrder && status == 'final') await _showCustomerOrder(sale);
     return sale;
   }
 
   @override
   void dispose() {
+    _rearDisplay.dispose();
     _search.dispose();
     _focus.dispose();
     super.dispose();
   }
+
+  final _rearDisplay = RearCustomerDisplay();
 
   List<Product> _visible(AppState store) {
     final query = _search.text.trim().toLowerCase();
@@ -872,6 +878,17 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     });
   }
 
+  Future<void> _showCustomerOrder(Sale? sale) async {
+    if (!mounted) return;
+    if (sale != null) {
+      _rearDisplay.complete(
+        sale,
+        arabic: Localizations.localeOf(context).languageCode == 'ar',
+      );
+    }
+    await showCustomerDisplay(Navigator.of(context, rootNavigator: true), sale);
+  }
+
   Sale? _currentSale(String transactionId, String paymentMethod) {
     final store = ref.read(appStoreProvider);
     final customer = _customer(store);
@@ -1109,6 +1126,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         if (printCustomerBill) await _printSavedOrderBill(sale);
         if (!mounted) return;
         _resetOrder();
+        await _showCustomerOrder(sale);
         return;
       }
       var transactionId = _savedTransactionId;
@@ -1173,12 +1191,14 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       }
       if (!mounted) return;
       ref.invalidate(kitchenOrdersProvider(locationId));
+      final sale = _currentSale(transactionId, method.code);
       _resetOrder();
       _show(
         sendToKitchen
             ? 'Order #$transactionId paid. Receipt sent to the billing printer; kitchen printing is continuing.'
             : 'Order #$transactionId billed and paid.',
       );
+      await _showCustomerOrder(sale);
     } on ApiException catch (error) {
       if (!mounted) return;
       if (error.statusCode == 403 && _savedTransactionId != null) {
@@ -1203,6 +1223,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           if (printCustomerBill) await _printSavedOrderBill(sale);
           if (!mounted) return;
           _resetOrder();
+          await _showCustomerOrder(sale);
         } catch (queueError) {
           if (mounted) {
             _show('Unable to save this paid order offline: $queueError');
@@ -2043,6 +2064,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           if (!mounted) return;
         }
         _resetOrder();
+        await _showCustomerOrder(sale);
       } catch (error) {
         if (mounted) _show('Unable to create offline sale: $error');
       } finally {
@@ -2089,12 +2111,14 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       if (print) await _printBill(paymentMethod: 'due');
       if (!mounted) return;
       ref.invalidate(kitchenOrdersProvider(locationId));
+      final sale = _currentSale(transactionId, 'due');
       _resetOrder();
       _show(
         print
             ? 'Bill #$transactionId saved and printed.'
             : 'Bill #$transactionId saved as due.',
       );
+      await _showCustomerOrder(sale);
     } catch (error) {
       if (_savedTransactionId == null &&
           _isConnectionFailure(error) &&
@@ -2107,6 +2131,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             if (!mounted) return;
           }
           _resetOrder();
+          await _showCustomerOrder(sale);
         } catch (queueError) {
           if (mounted) _show('Unable to create offline sale: $queueError');
         }
@@ -2224,7 +2249,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         await _printBill();
         if (!mounted) return;
       }
+      final sale = _currentSale(transactionId, 'due');
       _resetOrder();
+      await _showCustomerOrder(sale);
     } catch (error) {
       if (!mounted) return;
       if (_savedTransactionId == null && _isConnectionFailure(error)) {
@@ -2277,6 +2304,11 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       0,
       _lines.values.fold<int>(0, (sum, line) => sum + _kitchenLineTotal(line)) -
           _grossDiscount,
+    );
+    _rearDisplay.update(
+      _lines.values.toList(growable: false),
+      total,
+      arabic: Localizations.localeOf(context).languageCode == 'ar',
     );
     ref.watch(kitchenPrintingControllerProvider);
     final locationId = _locationId(store) ?? '';
