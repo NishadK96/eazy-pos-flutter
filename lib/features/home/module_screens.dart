@@ -5086,6 +5086,7 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
           .read(invoiceLayoutControllerProvider.notifier)
           .printSale(
             sale: sale,
+            lookupIssuedReceipt: true,
             businessName:
                 ref
                     .read(appStoreProvider)

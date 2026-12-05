@@ -489,6 +489,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   double _classicOrderPanelWidth = 360;
   double _categoryPanelWidth = 148;
   String? _pendingClientTransactionId;
+  String? _pendingFinalizationKey;
   String? _offlineDraftClientId;
   String? _savedTransactionId;
   Sale? _activeOrder;
@@ -840,6 +841,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _activeOrder = null;
       _savedTransactionId = null;
       _pendingClientTransactionId = null;
+      _pendingFinalizationKey = null;
       _offlineDraftClientId = null;
       _tableId = null;
       _waiterId = null;
@@ -1126,10 +1128,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         (_, false, _, _) => 'unsupported_platform',
         (_, _, false, _) => 'customer_print_not_requested',
         (_, _, _, true) => 'business_customer',
-        _ => invoiceLayouts.issuedReceiptRouteBlocker(
+        _ => await invoiceLayouts.canPilotIssuedReceipt(
             ref.read(printerControllerProvider).settings,
             locationId,
-          ),
+          ) ? null : 'route_not_eligible',
       };
       final requestIssuedReceipt = receiptBlocker == null;
       if (transactionId == null) {
@@ -1158,6 +1160,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         setState(() => _savedTransactionId = transactionId);
       }
       if (!creatingSale) {
+        if (requestIssuedReceipt) {
+          _pendingFinalizationKey ??= _newClientTransactionId();
+        }
         saleJobs = await ref
             .read(kitchenPrintingControllerProvider.notifier)
             .updateKitchenOrder(
@@ -1166,6 +1171,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
               customer: customer,
               lines: _lines.values.toList(growable: false),
               status: 'final',
+              finalizationKey: _pendingFinalizationKey,
+              onIssuedReceipt: _pendingFinalizationKey == null
+                  ? null
+                  : (receipt) => issuedReceipt = receipt,
               tableId: _service == 'Dine in' ? _tableId : null,
               serviceStaffId: _waiterId,
               serviceTypeId: _serviceTypeId,
@@ -1958,6 +1967,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _activeOrder = order;
       _savedTransactionId = order.serverId;
       _pendingClientTransactionId = null;
+      _pendingFinalizationKey = null;
       _offlineDraftClientId =
           order.localId.startsWith('kitchen-') && order.serverId == null
           ? order.localId.substring('kitchen-'.length)
