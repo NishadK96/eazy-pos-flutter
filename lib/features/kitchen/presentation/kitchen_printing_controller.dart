@@ -347,6 +347,8 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
     int grossDiscount = 0,
     String? paymentMethod,
     bool suspended = false,
+    String? finalizationKey,
+    void Function(Map<String, dynamic>)? onIssuedReceipt,
   }) => _authorized(
     (token) => ref
         .read(apiProvider)
@@ -364,8 +366,14 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
           grossDiscount: grossDiscount,
           paymentMethod: paymentMethod,
           suspended: suspended,
+          finalizationKey: finalizationKey,
         )
-        .then(KitchenJobsResult.fromSaleResponse),
+        .then((response) {
+          if (response['receipt'] case final Map<String, dynamic> receipt) {
+            onIssuedReceipt?.call(receipt);
+          }
+          return KitchenJobsResult.fromSaleResponse(response);
+        }),
   );
 
   Future<KitchenPrintSummary> processTransaction(

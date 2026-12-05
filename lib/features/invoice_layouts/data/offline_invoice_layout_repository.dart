@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,6 +10,22 @@ class OfflineInvoiceLayoutRepository {
   static const _bundlePrefix = 'offline_invoice_layout_v2_bundle_';
   static const _selectionPrefix = 'offline_invoice_layout_v2_selection_';
   static const _catalogPrefix = 'offline_invoice_layout_v2_catalog_';
+
+  Future<Uint8List?> loadIssuedAsset(String hash) async {
+    final encoded = (await SharedPreferences.getInstance())
+        .getString('issued_receipt_asset_v1_$hash');
+    if (encoded == null) return null;
+    try {
+      return base64Decode(encoded);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<void> saveIssuedAsset(String hash, Uint8List bytes) async {
+    await (await SharedPreferences.getInstance())
+        .setString('issued_receipt_asset_v1_$hash', base64Encode(bytes));
+  }
 
   String _scope(String locationId, String documentType) =>
       '${locationId}_$documentType';

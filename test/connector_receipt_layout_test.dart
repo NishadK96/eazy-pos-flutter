@@ -1,0 +1,171 @@
+import 'package:eazy_pos/features/invoice_layouts/application/connector_receipt_layout.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Map<String, dynamic> receipt(int width) {
+  final design = 'sup-bilingual-aren-${width}mm';
+  return {
+    'schema_version': '1.0',
+    'state': 'ready',
+    'layout': {
+      'layout': {'id': 46, 'source_design': design},
+    },
+    'fiscal': {'qr_payload': 'c2FuaXRpemVkLWZpc2NhbC1wYXlsb2Fk'},
+    'local_render': {
+      'contract': 'eazyerp.receipt-layout',
+      'contract_version': 1,
+      'state': 'available',
+      'source_design': design,
+      'design_version': '$design@1',
+      'required_features': ['row', 'repeat', 'money', 'qr'],
+      'paper': {
+        'profile': 'thermal-$width',
+        'paper_width_mm': width,
+        'printable_width_mm': width == 58 ? 48 : 72,
+        'margins_mm': {'left': 4, 'right': 4, 'top': 2, 'bottom': 2},
+      },
+      'typography': {
+        'color': '#000000',
+        'base_size_pt': 8,
+        'line_height': 1.25,
+        'fonts': {
+          'arabic': {
+            'assets': {'regular': 'arabic', 'bold': 'arabicBold'},
+          },
+          'latin': {
+            'assets': {'regular': 'latin', 'bold': 'latinBold'},
+          },
+        },
+      },
+      'money': {
+        'symbol': width == 58
+            ? {
+                'type': 'image',
+                'asset_id': 'currency',
+                'width_mm': 2.5,
+                'height_mm': 2.5,
+              }
+            : {'type': 'text', 'text': 'ريال'},
+        'symbol_position': 'after',
+        'separator': ' ',
+        'direction': 'rtl',
+        'no_wrap': true,
+        'weight': 'bold',
+      },
+      'assets': [
+        for (final id in ['arabic', 'arabicBold', 'latin', 'latinBold'])
+          {'id': id, 'kind': 'font', 'required': true},
+        if (width == 58) {'id': 'currency', 'kind': 'image', 'required': true},
+      ],
+      'values': {
+        'barcode': 'TEST-58MM-001',
+        'lines': [
+          {'name': 'قهوة Coffee\nحليب Milk', 'total': '1,234.50'},
+        ],
+      },
+      'layout': {
+        'type': 'stack',
+        'children': [
+          {
+            'type': 'repeat',
+            'source': 'lines',
+            'as': 'line',
+            'children': [
+              {
+                'type': 'row',
+                'direction': 'rtl',
+                'cells': [
+                  {
+                    'width_pct': 55,
+                    'align': 'right',
+                    'children': [
+                      {
+                        'type': 'text',
+                        'direction': 'rtl',
+                        'content': [
+                          {'value': 'line.name'},
+                        ],
+                      },
+                    ],
+                  },
+                  {
+                    'width_pct': 45,
+                    'children': [
+                      {
+                        'type': 'text',
+                        'content': [
+                          {'money': 'line.total'},
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            'type': 'barcode',
+            'format': 'code128',
+            'value': 'barcode',
+            'height_mm': 8,
+            'max_width_mm': 48,
+            'module_width_mm': 0.26,
+            'show_text': false,
+          },
+          {
+            'type': 'box',
+            'border': {'style': 'dashed', 'thickness_mm': 0.2, 'radius_mm': 1},
+            'children': [
+              {
+                'type': 'qr',
+                'source': 'fiscal.qr_payload',
+                'align': 'center',
+                'size_mm': 30,
+                'quiet_zone_modules': 4,
+                'error_correction': 'M',
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final width in [58, 80]) {
+    test('renders a ready bilingual receipt at ${width}mm', () async {
+      final layout = ConnectorReceiptLayout(receipt(width));
+      expect(layout.supports('46', 'thermal_${width}mm'), isTrue);
+      expect(layout.supports('50', 'thermal_${width}mm'), isFalse);
+      expect(layout.supports('46', 'a4'), isFalse);
+      final pdf = await layout.pdf((asset) async {
+        final file = switch (asset['id']) {
+          'currency' => 'assets/branding/eazy_pos_icon.png',
+          'arabic' => 'assets/fonts/NotoKufiArabic-Regular.ttf',
+          'arabicBold' => 'assets/fonts/NotoKufiArabic-Bold.ttf',
+          'latin' => 'assets/fonts/NotoSans-Regular.ttf',
+          _ => 'assets/fonts/NotoSans-Bold.ttf',
+        };
+        final font = await rootBundle.load(file);
+        return font.buffer.asUint8List(font.offsetInBytes, font.lengthInBytes);
+      });
+      expect(String.fromCharCodes(pdf.take(5)), '%PDF-');
+    });
+  }
+
+  test('pending receipts and absent required assets cannot render', () async {
+    expect(
+      ConnectorReceiptLayout(
+        receipt(58)..['state'] = 'pending',
+      ).supports('46', 'thermal_58mm'),
+      isFalse,
+    );
+    await expectLater(
+      ConnectorReceiptLayout(receipt(58)).pdf((_) async => null),
+      throwsFormatException,
+    );
+  });
+}

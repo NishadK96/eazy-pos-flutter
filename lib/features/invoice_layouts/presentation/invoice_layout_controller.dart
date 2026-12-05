@@ -15,6 +15,7 @@ import '../domain/invoice_layout_entities.dart';
 import '../data/offline_invoice_layout_repository.dart';
 import '../application/offline_ar_receipt.dart';
 import '../application/issued_arabic_receipt.dart';
+import '../application/connector_receipt_layout.dart';
 import '../application/offline_template_catalog.dart';
 
 final offlineInvoiceLayoutRepositoryProvider = Provider(
@@ -239,27 +240,85 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             ),
       );
 
-  String? issuedReceiptRouteBlocker(PrinterSettings settings, String locationId) {
-    const layoutId = String.fromEnvironment('CONNECTOR_RECEIPT_LAYOUT_ID');
-    if (layoutId.isEmpty) return 'build_layout_id_missing';
-    final routes = _routesForSale(settings, locationId: locationId);
-    if (routes.length != 1) return 'enabled_route_count_${routes.length}';
-    final route = routes.single;
-    if (route.locationId != locationId) return 'route_location_mismatch';
-    if (!route.isConfigured) return 'route_not_configured';
-    if (route.paperFormat != 'thermal_80mm') return 'route_not_80mm';
-    if (defaultTargetPlatform == TargetPlatform.android &&
-        route.printerUrl != AndroidBluetoothPrinter.sunmiUrl) {
-      return 'route_not_sunmi';
+  Future<bool> canPilotIssuedReceipt(PrinterSettings settings, String locationId) async {
+    if (!const bool.fromEnvironment('CONNECTOR_RECEIPT_PILOT') ||
+        kIsWeb ||
+        !const [TargetPlatform.android, TargetPlatform.windows]
+            .contains(defaultTargetPlatform)) {
+      return false;
     }
-    if (route.layoutId != layoutId) return 'route_layout_mismatch';
-    return null;
+    final routes = _routesForSale(settings, locationId: locationId);
+    if (routes.length != 1) return false;
+    final route = routes.single;
+    if (route.locationId != locationId || !route.isConfigured ||
+        (defaultTargetPlatform == TargetPlatform.android &&
+            route.printerUrl != AndroidBluetoothPrinter.sunmiUrl)) {
+      return false;
+    }
+    var catalog = state.value;
+    if (catalog?.locationId != locationId || catalog?.documentType != 'pos') {
+      try {
+        catalog = await ref.read(offlineInvoiceLayoutRepositoryProvider)
+            .loadCatalog(locationId, 'pos');
+      } catch (_) {
+        catalog = null;
+      }
+    }
+    if (catalog?.locationId == locationId && catalog?.documentType == 'pos') {
+      final selected = catalog?.selectedLayout;
+      if (selected != null && selected.id != route.layoutId) return false;
+      if (selected != null) {
+        final width = ConnectorReceiptLayout.designs[selected.design];
+        if (width != null && route.paperFormat == 'thermal_${width}mm') {
+          return true;
+        }
+      }
+    }
+    const legacyId = String.fromEnvironment('CONNECTOR_RECEIPT_LAYOUT_ID');
+    return legacyId.isNotEmpty && route.layoutId == legacyId &&
+        route.paperFormat == 'thermal_80mm';
+  }
+
+  Future<Uint8List?> _issuedAsset(
+    String saleId, Map<String, dynamic> asset,
+    Map<String, Uint8List>? preloaded,
+    void Function(String)? timing,
+  ) async {
+    final hash = asset['sha256'];
+    if (hash is! String || !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) return null;
+    bool verifies(Uint8List bytes) =>
+        (asset['size_bytes'] == null || asset['size_bytes'] == bytes.length) &&
+        sha256.convert(bytes).toString() == hash;
+
+    final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
+    final cached = await repository.loadIssuedAsset(hash) ?? preloaded?[asset['id']];
+    if (cached != null && verifies(cached)) {
+      timing?.call('receipt_asset_cache=hit id=${asset['id']}');
+      return cached;
+    }
+    final url = asset['url'];
+    if (url is! String || url.isEmpty) return null;
+    try {
+      final bytes = await _authorized((token) =>
+          ref.read(apiProvider).issuedReceiptAsset(token, saleId, url));
+      if (!verifies(bytes)) return null;
+      timing?.call('receipt_asset_cache=miss id=${asset['id']}');
+      try {
+        await repository.saveIssuedAsset(hash, bytes);
+      } catch (_) {
+        // A verified download can still be used when disk storage fails.
+      }
+      return bytes;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<bool> printSale({
     required Sale sale,
     VoidCallback? onPdfReady,
     Map<String, dynamic>? issuedReceipt,
+    bool lookupIssuedReceipt = false,
     void Function(String)? onReceiptTiming,
     required String businessName,
     required PrinterSettings settings,
@@ -272,11 +331,31 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
           ? sale.locationId
           : _locationId;
       final enabledRoutes = _routesForSale(settings, locationId: locationId);
-      final manifest = issuedReceipt?['layout'];
-      final issuedLayout = manifest is Map ? manifest['layout'] : null;
+      if (lookupIssuedReceipt && issuedReceipt == null &&
+          !sale.customer.isBusiness && await canPilotIssuedReceipt(settings, locationId)) {
+        try {
+          issuedReceipt = await _authorized((token) => ref.read(apiProvider)
+              .issuedSaleReceipt(token, transactionId: sale.serverId!));
+        } catch (_) {
+          onReceiptTiming?.call('receipt lookup unavailable');
+        }
+      }
+      final receipt = issuedReceipt;
+      final matchingReceipt = receipt != null &&
+          receipt['server_transaction_id'].toString() == sale.serverId &&
+          receipt['location_id'].toString() == locationId ? receipt : null;
+      final issuedLayoutId = matchingReceipt == null
+          ? null : ConnectorReceiptLayout.issuedLayoutId(matchingReceipt);
+      final renderer = matchingReceipt == null ? null : ConnectorReceiptLayout(matchingReceipt);
+      if (matchingReceipt?['state'] == 'pending') {
+        throw StateError('The official receipt is pending. Try reprinting when ready.');
+      }
+      if (matchingReceipt?['state'] == 'failed') {
+        throw StateError('The official receipt needs review.');
+      }
       onReceiptTiming?.call(
         'selected_routes=${enabledRoutes.map((route) => '${route.paperFormat}:${route.layoutId}').join(',')} '
-        'issued_layout=${issuedLayout is Map ? issuedLayout['id'] : 'missing'}',
+        'issued_layout=${issuedLayoutId ?? 'missing'}',
       );
       if (enabledRoutes.isNotEmpty) {
         final incomplete = enabledRoutes
@@ -294,14 +373,24 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         for (final route in enabledRoutes) {
           try {
             Uint8List? localBytes;
-            if (issuedReceipt != null &&
-                issuedReceipt['server_transaction_id'].toString() ==
-                    sale.serverId &&
+            if (renderer != null && renderer.supports(route.layoutId, route.paperFormat)) {
+              try {
+                onReceiptTiming?.call('local render started design=${renderer.design}');
+                final cached = await ref.read(offlineInvoiceLayoutRepositoryProvider)
+                    .loadLayout(locationId, 'pos', route.layoutId);
+                localBytes = await renderer.pdf((asset) =>
+                    _issuedAsset(sale.serverId!, asset, cached?.assets, onReceiptTiming));
+                onReceiptTiming?.call('path=local receipt rendered');
+              } catch (error) {
+                onReceiptTiming?.call('local render failed type=${error.runtimeType}');
+              }
+            } else if (matchingReceipt != null &&
+                matchingReceipt['local_render'] == null &&
                 route.paperFormat == 'thermal_80mm' &&
-                IssuedArabicReceipt.supports(issuedReceipt, route.layoutId)) {
+                IssuedArabicReceipt.supports(matchingReceipt, route.layoutId)) {
               try {
                 onReceiptTiming?.call('local render started');
-                final manifest = issuedReceipt['layout'] as Map;
+                final manifest = matchingReceipt['layout'] as Map;
                 final assets = _descriptorList(manifest['assets']);
                 Uint8List? logo;
                 if (assets.isNotEmpty) {
@@ -309,53 +398,30 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
                       .read(offlineInvoiceLayoutRepositoryProvider)
                       .loadLayout(locationId, 'pos', route.layoutId);
                   final candidate = cached?.assets['logo'];
-                  if (candidate != null &&
-                      assets.every(
-                        (asset) =>
-                            sha256.convert(candidate).toString() ==
-                            asset['sha256'],
-                      )) {
-                    logo = candidate;
+                  if (candidate == null ||
+                      assets.any((asset) =>
+                          sha256.convert(candidate).toString() != asset['sha256'])) {
+                    throw const FormatException('Issued logo is not cached.');
                   }
-                  onReceiptTiming?.call(
-                    logo == null ? 'logo_cache=miss' : 'logo_cache=hit',
-                  );
+                  logo = candidate;
                 }
-                localBytes = await IssuedArabicReceipt.pdf(
-                  issuedReceipt,
-                  logo: logo,
-                  onLogoOmitted: () =>
-                      onReceiptTiming?.call('logo_decode=failed omitted=true'),
-                );
+                localBytes = await IssuedArabicReceipt.pdf(matchingReceipt, logo: logo);
                 onReceiptTiming?.call('path=local receipt rendered');
-              } on IssuedReceiptFieldError catch (error) {
-                onReceiptTiming?.call(
-                  'local render rejected field=${error.field}',
-                );
-              } catch (error) {
-                onReceiptTiming?.call(
-                  'local render unavailable type=${error.runtimeType}',
-                );
+              } catch (_) {
+                onReceiptTiming?.call('local render failed');
                 // The issued PDF can still be used before print submission.
               }
             }
-            if (localBytes == null) onReceiptTiming?.call('path=pdf');
-            final file = localBytes == null
-                ? await _finalizedSalePdf(
-                    sale.serverId!,
-                    // Use the issued PDF only for the matching sale and route.
-                    invoiceLayoutId:
-                        issuedReceipt?['state'] == 'ready' &&
-                            issuedReceipt?['server_transaction_id']
-                                    .toString() ==
-                                sale.serverId &&
-                            issuedLayout is Map &&
-                            issuedLayout['id'].toString() == route.layoutId
-                        ? null
-                        : route.layoutId,
-                    retryWhenFinalizing: true,
-                  )
-                : null;
+            if (localBytes == null) {
+              final assets = issuedReceipt?['layout'];
+              final pinnedAssets = assets is Map ? assets['assets'] : null;
+              onReceiptTiming?.call(
+                'path=pdf layout=${route.layoutId} receipt_present=${issuedReceipt != null} '
+                'asset_count=${pinnedAssets is List ? pinnedAssets.length : 0}',
+              );
+            }
+            final file = localBytes != null ? null : await _receiptPdfForRoute(
+              sale.serverId!, route.layoutId, matchingReceipt, issuedLayoutId);
             onPdfReady?.call();
             final destination = Printer(
               url: route.printerUrl,
@@ -368,7 +434,6 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
               final printed = await PrinterDocumentService.printPdfBytes(
                 localBytes ?? file!.bytes,
                 name: file?.fileName ?? 'Receipt ${sale.serverId}.pdf',
-                onTiming: onReceiptTiming,
                 printer: destination,
                 format: PrinterDocumentService.formatForPaperMetadata(
                   route.paperFormat,
@@ -512,6 +577,24 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       bytes: bytes,
       fileName: 'Invoice ${sale.invoiceNo}.pdf',
     );
+  }
+
+  Future<ErpInvoicePdf> _receiptPdfForRoute(
+    String saleId, String routeLayoutId, Map<String, dynamic>? receipt,
+    String? issuedLayoutId,
+  ) async {
+    final matches = issuedLayoutId == routeLayoutId;
+    if (matches && receipt?['local_render'] != null && receipt?['state'] == 'ready') {
+      try {
+        return await _authorized((token) =>
+            ref.read(apiProvider).issuedReceiptPdf(token, saleId));
+      } catch (_) {
+        // Older ERP versions can still serve their normal invoice PDF.
+      }
+    }
+    return _finalizedSalePdf(saleId,
+        invoiceLayoutId: matches ? null : routeLayoutId,
+        retryWhenFinalizing: true);
   }
 
   Future<ErpInvoicePdf> _finalizedSalePdf(

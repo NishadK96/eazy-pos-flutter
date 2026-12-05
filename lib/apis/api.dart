@@ -3467,7 +3467,7 @@ class Api {
             headers: {
               ..._authorizedHeaders(accessToken),
               'Content-Type': 'application/json',
-              if (requestKitchenReceipt) 'X-Connector-Receipt-Version': '1',
+              if (requestKitchenReceipt) ..._receiptCheckoutHeaders,
             },
             body: jsonEncode({
               'sells': [sell],
@@ -3545,6 +3545,7 @@ class Api {
     int grossDiscount = 0,
     String? paymentMethod,
     bool suspended = false,
+    String? finalizationKey,
   }) async {
     final body = {
       'location_id': int.parse(locationId),
@@ -3575,7 +3576,14 @@ class Api {
     final response = await _client
         .put(
           Uri.parse(ApiEndPoints.saleUrl(transactionId)),
-          headers: _authorizedHeaders(accessToken, json: true),
+          headers: {
+            ..._authorizedHeaders(accessToken, json: true),
+            if (finalizationKey != null && status == 'final' &&
+                paymentMethod != null && !suspended) ...{
+              ..._receiptCheckoutHeaders,
+              'X-Connector-Finalization-Key': finalizationKey,
+            },
+          },
           body: jsonEncode(body),
         )
         .timeout(const Duration(seconds: 30));
@@ -3669,6 +3677,52 @@ class Api {
     return result;
   }
 
+  static const _receiptLayoutHeaders = {
+    'X-Connector-Receipt-Layout-Version': '1',
+  };
+
+  static const _receiptCheckoutHeaders = {
+    'X-Connector-Receipt-Version': '1',
+    ..._receiptLayoutHeaders,
+  };
+
+  Future<Uint8List> issuedReceiptAsset(
+    String accessToken, String transactionId, String url,
+  ) async {
+    final receipt = Uri.parse('${ApiEndPoints.saleUrl(transactionId)}/receipt');
+    final uri = Uri.parse(url);
+    final segments = uri.pathSegments;
+    if (!uri.hasAuthority || uri.origin != receipt.origin ||
+        uri.userInfo.isNotEmpty ||
+        segments.length != receipt.pathSegments.length + 2 ||
+        !uri.path.startsWith('${receipt.path}/assets/') ||
+        segments.last.isEmpty || segments.last.contains('/')) {
+      throw const FormatException('Invalid issued receipt asset URL.');
+    }
+    final request = http.Request('GET', uri)..followRedirects = false;
+    request.headers.addAll(_authorizedHeaders(accessToken));
+    final response = await _client.send(request).timeout(const Duration(seconds: 5));
+    if (response.statusCode != 200) {
+      await response.stream.drain<void>().timeout(const Duration(seconds: 5));
+      throw const ApiException('Unable to download issued receipt asset.');
+    }
+    const maxBytes = 10 * 1024 * 1024;
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response.stream.timeout(const Duration(seconds: 5))) {
+      if (bytes.length + chunk.length > maxBytes) {
+        throw const FormatException('Issued receipt asset is too large.');
+      }
+      bytes.add(chunk);
+    }
+    return bytes.takeBytes();
+  }
+
+  Future<ErpInvoicePdf> issuedReceiptPdf(String token, String id) => _invoicePdf(
+    token,
+    '${ApiEndPoints.saleUrl(id)}/receipt/pdf',
+    'invoice-$id.pdf',
+  );
+
   Future<Map<String, dynamic>> issuedSaleReceipt(
     String accessToken, {
     required String transactionId,
@@ -3678,7 +3732,7 @@ class Api {
           Uri.parse(
             '${ApiEndPoints.salesUrl}/${Uri.encodeComponent(transactionId)}/receipt',
           ),
-          headers: _authorizedHeaders(accessToken),
+          headers: {..._authorizedHeaders(accessToken), ..._receiptCheckoutHeaders},
         )
         .timeout(const Duration(seconds: 20));
     final root = _requireObject(response, 'Issued sale receipt');

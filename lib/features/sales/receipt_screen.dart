@@ -256,6 +256,7 @@ class _ReceiptScreenState extends ConsumerState<ReceiptScreen> {
           .read(invoiceLayoutControllerProvider.notifier)
           .printSale(
             sale: sale,
+            lookupIssuedReceipt: true,
             businessName: businessName,
             settings: printerState.settings,
             printers: printerState.selectedPrinters,
