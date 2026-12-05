@@ -8,21 +8,40 @@ import '../../core/utils/money.dart';
 import '../models/entities.dart';
 import 'localized_text.dart';
 
+typedef ModifierSelection = ({
+  List<SelectedModifier> modifiers,
+  double quantity,
+  String note,
+});
+
 Future<List<SelectedModifier>?> selectProductModifiers(
+  BuildContext context,
+  Product product,
+) async => (await configureProductModifiers(context, product))?.modifiers;
+
+Future<ModifierSelection?> configureProductModifiers(
   BuildContext context,
   Product product, {
   List<SelectedModifier> initialModifiers = const [],
   String confirmLabel = 'Add to order',
   bool light = false,
+  double? quantity,
+  String note = '',
 }) {
   final groups = product.modifierGroups
       .where((group) => group.isActive)
       .toList(growable: false);
-  if (groups.isEmpty) return Future.value(const <SelectedModifier>[]);
+  if (groups.isEmpty) {
+    return Future.value((
+      modifiers: initialModifiers,
+      quantity: quantity ?? 1,
+      note: note,
+    ));
+  }
   if (defaultTargetPlatform == TargetPlatform.android) {
     FocusManager.instance.primaryFocus?.unfocus();
   }
-  return showDialog<List<SelectedModifier>>(
+  return showDialog<ModifierSelection>(
     context: context,
     builder: (_) => _ModifierSelectionDialog(
       product: product,
@@ -30,6 +49,8 @@ Future<List<SelectedModifier>?> selectProductModifiers(
       initialModifiers: initialModifiers,
       confirmLabel: confirmLabel,
       light: light,
+      quantity: quantity,
+      note: note,
     ),
   );
 }
@@ -41,6 +62,8 @@ class _ModifierSelectionDialog extends StatefulWidget {
     required this.initialModifiers,
     required this.confirmLabel,
     required this.light,
+    required this.quantity,
+    required this.note,
   });
 
   final Product product;
@@ -48,6 +71,8 @@ class _ModifierSelectionDialog extends StatefulWidget {
   final List<SelectedModifier> initialModifiers;
   final String confirmLabel;
   final bool light;
+  final double? quantity;
+  final String note;
 
   @override
   State<_ModifierSelectionDialog> createState() =>
@@ -57,6 +82,15 @@ class _ModifierSelectionDialog extends StatefulWidget {
 class _ModifierSelectionDialogState extends State<_ModifierSelectionDialog> {
   final Map<String, Set<String>> _selected = {};
   int _focusedOption = 0;
+  late double _quantity = widget.quantity ?? 1;
+  late String _note = widget.note;
+  final _noteFocus = FocusNode();
+
+  @override
+  void dispose() {
+    _noteFocus.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -111,7 +145,10 @@ class _ModifierSelectionDialogState extends State<_ModifierSelectionDialog> {
         );
       }
     }
-    Navigator.of(context).pop(result);
+    _noteFocus.unfocus();
+    Navigator.of(
+      context,
+    ).pop((modifiers: result, quantity: _quantity, note: _note.trim()));
   }
 
   List<({ModifierGroup group, ModifierOption option})> get _availableOptions =>
@@ -124,6 +161,7 @@ class _ModifierSelectionDialogState extends State<_ModifierSelectionDialog> {
 
   KeyEventResult _onKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (_noteFocus.hasFocus) return KeyEventResult.ignored;
     final options = _availableOptions;
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       Navigator.of(context).pop();
@@ -235,6 +273,7 @@ class _ModifierSelectionDialogState extends State<_ModifierSelectionDialog> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       for (final group in widget.groups) _groupCard(group),
+                      if (widget.quantity != null) _itemDetails(),
                     ],
                   ),
                 ),
@@ -246,6 +285,58 @@ class _ModifierSelectionDialogState extends State<_ModifierSelectionDialog> {
       ),
     );
   }
+
+  Widget _itemDetails() => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text('Quantity', style: TextStyle(color: _text)),
+            ),
+            IconButton(
+              tooltip: 'Decrease quantity',
+              onPressed: _quantity > 1
+                  ? () => setState(
+                      () => _quantity = (_quantity - 1)
+                          .clamp(1, _quantity)
+                          .toDouble(),
+                    )
+                  : null,
+              color: _text,
+              icon: const Icon(Icons.remove_circle_outline),
+            ),
+            Text(
+              _quantity == _quantity.round()
+                  ? _quantity.round().toString()
+                  : _quantity.toString(),
+              style: TextStyle(color: _text),
+            ),
+            IconButton(
+              tooltip: 'Increase quantity',
+              onPressed: () => setState(() => _quantity++),
+              color: _text,
+              icon: const Icon(Icons.add_circle_outline),
+            ),
+          ],
+        ),
+        TextFormField(
+          focusNode: _noteFocus,
+          initialValue: _note,
+          maxLines: 2,
+          style: TextStyle(color: _text),
+          decoration: InputDecoration(
+            labelText: 'Item note',
+            labelStyle: TextStyle(color: _muted),
+            border: const OutlineInputBorder(),
+          ),
+          onChanged: (value) => _note = value,
+        ),
+      ],
+    ),
+  );
 
   Widget _dialogHeader(bool compact) => Container(
     padding: EdgeInsets.fromLTRB(compact ? 14 : 18, 12, compact ? 6 : 10, 12),

@@ -171,6 +171,29 @@ void main() {
       ),
       isFalse,
     );
+    Future<void> toggleSeparateItems() async {
+      await tester.tap(find.byKey(const ValueKey('kitchen-layout-switcher')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.ancestor(
+          of: find.text('Add each tap as a separate item'),
+          matching: find.byType(CheckedPopupMenuItem<Object>),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await toggleSeparateItems();
+    await tester.tap(productCard);
+    await tester.pumpAndSettle();
+    await tester.tap(productCard);
+    await tester.pumpAndSettle();
+    expect(find.text('4 items'), findsOneWidget);
+
+    await toggleSeparateItems();
+    await tester.tap(productCard);
+    await tester.pumpAndSettle();
+    expect(find.text('4 items'), findsOneWidget);
     await (await SharedPreferences.getInstance()).setBool(
       'kitchen_pos_modern_layout',
       true,
@@ -237,7 +260,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      Future<void> addLargeTea() async {
+      Future<void> addLargeTea({bool withDetails = false}) async {
         await tester.tap(
           find.byKey(const ValueKey('kitchen-product-tea-with-size')),
         );
@@ -249,6 +272,18 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        if (withDetails) {
+          final increase = find.descendant(
+            of: find.byType(Dialog),
+            matching: find.byTooltip('Increase quantity'),
+          );
+          await tester.ensureVisible(increase);
+          await tester.tap(increase);
+          final note = find.widgetWithText(TextFormField, 'Item note');
+          await tester.ensureVisible(note);
+          await tester.enterText(note, 'Serve hot');
+          await tester.pumpAndSettle();
+        }
         await tester.tap(find.text('Add to order'));
         await tester.pumpAndSettle();
       }
@@ -257,17 +292,18 @@ void main() {
       expect(tester.testTextInput.isVisible, isTrue);
       await addLargeTea();
       expect(tester.testTextInput.isVisible, isFalse);
-      await addLargeTea();
+      await addLargeTea(withDetails: true);
       expect(tester.testTextInput.isVisible, isFalse);
 
       expect(find.text('2 items'), findsOneWidget);
+      expect(find.text('Serve hot'), findsOneWidget);
       expect(
         tester
             .widget<RiyalAmount>(
               find.byKey(const ValueKey('kitchen-order-total')),
             )
             .minorUnits,
-        2400,
+        3600,
       );
       expect(tester.takeException(), isNull);
     },
