@@ -133,6 +133,13 @@ class PrinterController extends Notifier<PrinterState> {
       message = 'Could not discover system printers.';
     }
     if (AndroidBluetoothPrinter.supported) {
+      if (await AndroidBluetoothPrinter.hasSunmiPrinter()) {
+        printers.add(const Printer(
+          url: AndroidBluetoothPrinter.sunmiUrl,
+          name: 'SUNMI built-in printer',
+          model: 'Integrated 80 mm thermal',
+        ));
+      }
       try {
         printers.insertAll(
           0,

@@ -20,10 +20,24 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import com.sunmi.peripheral.printer.InnerPrinterCallback
+import com.sunmi.peripheral.printer.InnerPrinterManager
+import com.sunmi.peripheral.printer.SunmiPrinterService
 import java.util.UUID
 
 class MainActivity : FlutterActivity() {
     private var rearDisplay: RearDisplayController? = null
+    private var sunmiPrinter: SunmiPrinterService? = null
+    private var sunmiBound = false
+    private val sunmiCallback = object : InnerPrinterCallback() {
+        override fun onConnected(service: SunmiPrinterService) {
+            runOnUiThread { sunmiPrinter = service }
+        }
+
+        override fun onDisconnected() {
+            runOnUiThread { sunmiPrinter = null }
+        }
+    }
     private val channelName = "com.eazy.pos/bluetooth_printer"
     private val usbPermissionAction = "com.eazy.pos.USB_PRINTER_PERMISSION"
     private val connectPermissionRequest = 3017
@@ -61,10 +75,16 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         rearDisplay = RearDisplayController(this, flutterEngine.dartExecutor.binaryMessenger)
         registerUsbPermissionReceiver()
+        if (Build.MANUFACTURER.equals("SUNMI", ignoreCase = true)) {
+            sunmiBound = runCatching {
+                InnerPrinterManager.getInstance().bindService(this, sunmiCallback)
+            }.getOrDefault(false)
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "listPairedPrinters" -> listPairedPrinters(result)
+                    "hasSunmiPrinter" -> result.success(sunmiPrinter != null)
                     "printBytes" -> printBytes(call, result)
                     else -> result.notImplemented()
                 }
@@ -113,6 +133,23 @@ class MainActivity : FlutterActivity() {
 
     private fun printBytes(call: MethodCall, result: MethodChannel.Result) {
         val transport = call.argument<String>("transport") ?: "bluetooth"
+        if (transport == "sunmi") {
+            val service = sunmiPrinter
+            val bytes = call.argument<ByteArray>("bytes")
+            if (service == null || bytes == null || bytes.isEmpty()) {
+                result.error("SUNMI_UNAVAILABLE", "The SUNMI printer is unavailable.", null)
+                return
+            }
+            Thread {
+                try {
+                    service.sendRAWData(bytes, null)
+                    runOnUiThread { result.success(true) }
+                } catch (error: Exception) {
+                    runOnUiThread { result.error("SUNMI_PRINT", error.message, null) }
+                }
+            }.start()
+            return
+        }
         if (transport == "usb") {
             printUsb(call, result)
             return
@@ -335,6 +372,9 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         rearDisplay?.dispose()
         rearDisplay = null
+        if (sunmiBound) {
+            runCatching { InnerPrinterManager.getInstance().unBindService(this, sunmiCallback) }
+        }
         if (usbReceiverRegistered) {
             unregisterReceiver(usbPermissionReceiver)
             usbReceiverRegistered = false
