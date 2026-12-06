@@ -17,6 +17,10 @@ class ConnectorReceiptLayout {
 
   static const designs = {
     'arabic-simple-80mm': 80,
+    'ar-recipt': 80,
+    'ar-recipt-58': 58,
+    'ar-recipt-58-original': 58,
+    'arabic-compact': 80,
     'sup-bilingual-aren-80mm': 80,
     'sup-bilingual-aren-58mm': 58,
   };
