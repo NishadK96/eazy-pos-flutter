@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -188,20 +188,25 @@ class OfflineInvoiceLayoutRepository {
     }
   }
 
-  OfflineInvoiceLayoutBundle? _decode(String? text) {
+  Future<OfflineInvoiceLayoutBundle?> _decode(String? text) async {
     if (text == null) return null;
     if (identical(text, _lastEncodedBundle)) return _lastDecodedBundle;
+    final bundle = await compute(_decodeBundle, text);
+    _lastEncodedBundle = text;
+    _lastDecodedBundle = bundle;
+    return bundle;
+  }
+
+  static OfflineInvoiceLayoutBundle? _decodeBundle(String text) {
     try {
       final payload = Map<String, dynamic>.from(jsonDecode(text) as Map);
       final assets = Map<String, dynamic>.from(
         payload['assets'] as Map? ?? const {},
       ).map((key, value) => MapEntry(key, base64Decode(value.toString())));
-      _lastDecodedBundle = OfflineInvoiceLayoutBundle(
+      return OfflineInvoiceLayoutBundle(
         manifest: Map<String, dynamic>.from(payload['manifest'] as Map),
         assets: assets,
       );
-      _lastEncodedBundle = text;
-      return _lastDecodedBundle;
     } catch (_) {
       return null;
     }

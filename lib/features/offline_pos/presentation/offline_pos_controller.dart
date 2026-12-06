@@ -467,7 +467,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
             );
             final interim = current.copyWith(queue: queue, syncing: true);
             state = AsyncData(interim);
-            await _storage.save(interim);
+            await _storage.saveQueue(interim.queue);
             await ref
                 .read(kitchenPrintingControllerProvider.notifier)
                 .refresh();
@@ -492,7 +492,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
               );
           final interim = current.copyWith(queue: queue, syncing: true);
           state = AsyncData(interim);
-          await _storage.save(interim);
+          await _storage.saveQueue(interim.queue);
         } catch (error) {
           queue[index] = queue[index].copyWith(
             status: queue[index].status == 'print_pending'
@@ -502,12 +502,12 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
           );
           final interim = current.copyWith(queue: queue, syncing: true);
           state = AsyncData(interim);
-          await _storage.save(interim);
+          await _storage.saveQueue(interim.queue);
         }
       }
       final updated = current.copyWith(queue: queue, syncing: false);
       state = AsyncData(updated);
-      await _storage.save(updated);
+      await _storage.saveQueue(updated.queue);
     } catch (_) {
       state = AsyncData(current.copyWith(queue: queue, syncing: false));
       rethrow;

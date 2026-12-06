@@ -1,4 +1,6 @@
 import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show compute;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../shared/models/entities.dart';
 import '../domain/offline_pos_entities.dart';
@@ -11,9 +13,18 @@ class OfflinePosStorage {
 
   Future<OfflinePosState> load() async {
     final preferences = await SharedPreferences.getInstance();
-    final contextText = preferences.getString(_contextKey);
-    final queueText = preferences.getString(_queueKey);
-    final catalogText = preferences.getString(_catalogKey);
+    return compute(_decodeState, (
+      context: preferences.getString(_contextKey),
+      queue: preferences.getString(_queueKey),
+      catalog: preferences.getString(_catalogKey),
+    ));
+  }
+
+  static OfflinePosState _decodeState(
+    ({String? context, String? queue, String? catalog}) snapshot,
+  ) {
+    final (context: contextText, queue: queueText, catalog: catalogText) =
+        snapshot;
     final queueJson = queueText == null ? const [] : jsonDecode(queueText);
     return OfflinePosState(
       context: contextText == null
@@ -59,7 +70,7 @@ class OfflinePosStorage {
     );
     await preferences.setString(
       _catalogKey,
-      jsonEncode(_catalogToJson(state.catalog)),
+      await compute(_encodeCatalog, state.catalog),
     );
     if (state.context?.active == true && state.catalog.isNotEmpty) {
       await preferences.setBool(_resumeAllowedKey, true);
@@ -85,7 +96,10 @@ class OfflinePosStorage {
     await preferences.setBool(_resumeAllowedKey, false);
   }
 
-  Map<String, dynamic> _catalogToJson(OfflineCatalog catalog) => {
+  static String _encodeCatalog(OfflineCatalog catalog) =>
+      jsonEncode(_catalogToJson(catalog));
+
+  static Map<String, dynamic> _catalogToJson(OfflineCatalog catalog) => {
     'changes_cursor': catalog.changesCursor,
     'allow_overselling': catalog.allowOverselling,
     'cached_at': catalog.cachedAt?.toIso8601String(),
@@ -172,7 +186,9 @@ class OfflinePosStorage {
         .toList(),
   };
 
-  OfflineCatalog _catalogFromJson(Map<String, dynamic> json) => OfflineCatalog(
+  static OfflineCatalog _catalogFromJson(
+    Map<String, dynamic> json,
+  ) => OfflineCatalog(
     changesCursor: (json['changes_cursor'] as num?)?.toInt() ?? 0,
     allowOverselling: json['allow_overselling'] == true,
     cachedAt: DateTime.tryParse('${json['cached_at'] ?? ''}'),
@@ -296,7 +312,7 @@ class OfflinePosStorage {
         .toList(growable: false),
   );
 
-  Map<String, dynamic> _categoryToJson(Category category) => {
+  static Map<String, dynamic> _categoryToJson(Category category) => {
     'id': category.id,
     'name': category.name,
     'name_en': category.nameEn,
@@ -308,7 +324,7 @@ class OfflinePosStorage {
     'subcategories': category.subCategories.map(_categoryToJson).toList(),
   };
 
-  Category _categoryFromJson(Map<String, dynamic> json) => Category(
+  static Category _categoryFromJson(Map<String, dynamic> json) => Category(
     id: '${json['id'] ?? ''}',
     name: '${json['name'] ?? ''}',
     nameEn: '${json['name_en'] ?? ''}',
