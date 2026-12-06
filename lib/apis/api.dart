@@ -590,6 +590,31 @@ class Api {
     _requireObject(response, cashIn ? 'cash in' : 'cash out');
   }
 
+  Future<({List<CashRegister> registers, int lastPage})> cashRegisterHistory(
+    String token,
+    int page,
+  ) async {
+    final uri = Uri.parse(ApiEndPoints.cashRegisterUrl).replace(
+      queryParameters: {'status': 'close', 'page': '$page', 'per_page': '20'},
+    );
+    final response = await _client
+        .get(uri, headers: _authorizedHeaders(token))
+        .timeout(const Duration(seconds: 20));
+    final payload = _requireObject(response, 'cash register history');
+    final data = payload['data'];
+    if (data is! List)
+      throw const ApiException('Invalid cash register history.');
+    return (
+      registers: data
+          .whereType<Map<String, dynamic>>()
+          .map(CashRegister.fromJson)
+          .toList(),
+      lastPage:
+          int.tryParse(_map(payload['meta'])['last_page']?.toString() ?? '') ??
+          1,
+    );
+  }
+
   Future<CashRegisterSummary> cashRegisterSummary(
     String accessToken,
     String registerId,

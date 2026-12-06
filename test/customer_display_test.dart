@@ -65,9 +65,20 @@ void main() {
     await showCustomerDisplay(navigator.currentState!, sale);
     expect(find.text('Your order'), findsNothing);
 
+    await showCustomerDisplay(
+      navigator.currentState!,
+      sale,
+      offerCashChange: true,
+    );
+    expect(find.byType(AlertDialog), findsNothing);
+
     await tester.tap(find.widgetWithText(SwitchListTile, 'Customer display'));
     await tester.pumpAndSettle();
-    final display = showCustomerDisplay(navigator.currentState!, sale);
+    final display = showCustomerDisplay(
+      navigator.currentState!,
+      sale,
+      offerCashChange: true,
+    );
     await tester.pumpAndSettle();
     expect(find.text('Your order'), findsOneWidget);
     expect(find.text('Coffee'), findsWidgets);
@@ -78,6 +89,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(money(sale.total)), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Calculate change'));
+    await tester.pumpAndSettle();
+    expect(find.text('+500'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
     await display;

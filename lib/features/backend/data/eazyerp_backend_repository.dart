@@ -150,39 +150,34 @@ class EazyErpBackendRepository implements BackendRepository {
       Future<List<Map<String, dynamic>>> Function(String) fetch,
       List<T> Function(List<Map<String, dynamic>>) decode,
     ) async {
-      final rows = await fetch(accessToken);
+      final rows = await _retryStartupLookup(() => fetch(accessToken));
       final result = decode(rows);
       onCatalogLoaded?.call(kind, rows);
       return result;
     }
 
-    Future<T> loadStep<T>(String step, Future<T> Function() load) async {
+    Future<T> loadStep<T>(
+      String step,
+      Future<T> Function() load, {
+      bool retry = true,
+    }) async {
       final stopwatch = Stopwatch()..start();
       try {
-        return await load();
+        return await (retry ? _retryStartupLookup(load) : load());
       } catch (error) {
         throw StartupSyncFailure(step, stopwatch.elapsed, error);
       }
     }
 
     final results = await Future.wait<Object>([
-      loadStep(
-        'categories',
-        () => _retryStartupLookup(() => categories(accessToken)),
-      ),
+      loadStep('categories', () => categories(accessToken)),
       loadStep('locations', () => _api.locations(accessToken)),
-      loadStep(
-        'payment options',
-        () => _retryStartupLookup(() => _api.paymentOptions(accessToken)),
-      ),
+      loadStep('payment options', () => _api.paymentOptions(accessToken)),
       loadStep('business details', () => _api.businessDetails(accessToken)),
       loadStep('user profile', () => _api.loggedInUser(accessToken)),
       loadStep('units', () => _api.units(accessToken)),
       loadStep('taxes', () => _optionalTaxes(accessToken)),
-      loadStep(
-        'brands',
-        () => _retryStartupLookup(() => _api.brands(accessToken)),
-      ),
+      loadStep('brands', () => _api.brands(accessToken)),
       if (cachedProducts != null)
         Future.value(cachedProducts)
       else
@@ -193,6 +188,7 @@ class EazyErpBackendRepository implements BackendRepository {
             _api.productCatalogRows,
             _api.decodeCatalogProducts,
           ),
+          retry: false,
         ),
       if (cachedCustomers != null)
         Future.value(cachedCustomers)
@@ -204,6 +200,7 @@ class EazyErpBackendRepository implements BackendRepository {
             _api.customerCatalogRows,
             _api.decodeCatalogCustomers,
           ),
+          retry: false,
         ),
     ], eagerError: true);
     return BackendSnapshot(

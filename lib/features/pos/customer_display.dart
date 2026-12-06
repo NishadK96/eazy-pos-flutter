@@ -4,31 +4,42 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/utils/money.dart';
 import '../../shared/models/entities.dart';
+import '../../shared/widgets/cash_tender_dialog.dart';
 import '../../core/localization/app_localizations.dart';
 import 'rear_customer_display.dart';
 
 const _customerDisplayKey = 'eazy_pos_customer_display_enabled';
 
-Future<void> showCustomerDisplay(NavigatorState navigator, Sale? sale) async {
+Future<void> showCustomerDisplay(
+  NavigatorState navigator,
+  Sale? sale, {
+  bool offerCashChange = false,
+}) async {
   if (sale == null || sale.items.isEmpty) return;
-  final SharedPreferences preferences;
+  final canCalculateChange =
+      offerCashChange && sale.paymentMethod.trim().toLowerCase() == 'cash';
+  var showFrontDisplay = false;
   try {
-    preferences = await SharedPreferences.getInstance();
-    if (preferences.getBool(_customerDisplayKey) != true) return;
-    if (preferences.getBool(rearCustomerDisplayKey) == true &&
-        await isRearCustomerDisplayShowing()) {
-      return;
-    }
+    final preferences = await SharedPreferences.getInstance();
+    showFrontDisplay =
+        preferences.getBool(_customerDisplayKey) == true &&
+        !(preferences.getBool(rearCustomerDisplayKey) == true &&
+            await isRearCustomerDisplayShowing());
   } on Exception {
-    return;
+    // The cashier can still calculate change if display settings are unavailable.
   }
   if (!navigator.mounted) return;
-  await navigator.push<void>(
-    MaterialPageRoute<void>(
-      fullscreenDialog: true,
-      builder: (_) => _CustomerDisplay(sale: sale),
-    ),
-  );
+  if (showFrontDisplay) {
+    await navigator.push<void>(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => _CustomerDisplay(
+          sale: sale,
+          canCalculateChange: canCalculateChange,
+        ),
+      ),
+    );
+  }
 }
 
 class CustomerDisplaySetting extends StatefulWidget {
@@ -128,9 +139,13 @@ class _CustomerDisplaySettingState extends State<CustomerDisplaySetting> {
 }
 
 class _CustomerDisplay extends StatelessWidget {
-  const _CustomerDisplay({required this.sale});
+  const _CustomerDisplay({
+    required this.sale,
+    required this.canCalculateChange,
+  });
 
   final Sale sale;
+  final bool canCalculateChange;
 
   @override
   Widget build(BuildContext context) {
@@ -149,6 +164,20 @@ class _CustomerDisplay extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF1F5F4),
+      bottomNavigationBar: canCalculateChange
+          ? SafeArea(
+              minimum: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                heightFactor: 1,
+                child: OutlinedButton.icon(
+                  onPressed: () => showCashChange(context, sale.total),
+                  icon: const Icon(Icons.calculate_outlined),
+                  label: Text(cashChangeLabel(context)),
+                ),
+              ),
+            )
+          : null,
       body: LayoutBuilder(
         builder: (context, constraints) {
           final isWide =

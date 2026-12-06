@@ -17,6 +17,7 @@ import '../settings/application/pos_operating_mode_controller.dart';
 import '../zatca/presentation/zatca_controller.dart';
 import '../zatca/domain/zatca_entities.dart';
 import '../pos/pos_screen.dart' show showPosCustomerSelector;
+import '../pos/last_cash_sale.dart';
 
 const destinations = [
   ('/pos', 'POS', Icons.point_of_sale_outlined),
@@ -261,6 +262,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       });
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+    final showLastCashSale = path == '/pos' || path == '/kitchen-pos';
     final compactPosSidebar =
         path == '/pos' ||
         path == '/kitchen-pos' ||
@@ -497,6 +499,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                     const SizedBox(width: 7),
                   ],
                   StatusBadge(context.tr('Online')),
+                  if (showLastCashSale) const LastCashSaleButton(),
                   IconButton(
                     onPressed: () => context.go(posRoute),
                     icon: const Icon(Icons.add_shopping_cart),
@@ -936,6 +939,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                         ),
                       ],
                       const SizedBox(width: 14),
+                      if (showLastCashSale) const LastCashSaleButton(),
                       FilledButton(
                         onPressed: () => context.go(posRoute),
                         style: FilledButton.styleFrom(

@@ -19,6 +19,7 @@ import '../../../shared/widgets/modifier_selection_dialog.dart';
 import '../../../shared/widgets/ui.dart' show ProductImage;
 import '../../store/app_store.dart';
 import '../../pos/customer_display.dart';
+import '../../pos/last_cash_sale.dart';
 import '../../pos/rear_customer_display.dart';
 import '../../auth/auth_controller.dart';
 import '../../backend/presentation/backend_controller.dart';
@@ -898,27 +899,37 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     });
   }
 
-  Future<void> _showCustomerOrder(Sale? sale) async {
+  Future<void> _showCustomerOrder(
+    Sale? sale, {
+    bool offerCashChange = false,
+  }) async {
     if (!mounted) return;
     if (sale != null) {
+      if (offerCashChange) ref.read(lastCashSaleProvider.notifier).record(sale);
       _rearDisplay.complete(
         sale,
         arabic: Localizations.localeOf(context).languageCode == 'ar',
       );
     }
-    await showCustomerDisplay(Navigator.of(context, rootNavigator: true), sale);
+    await showCustomerDisplay(
+      Navigator.of(context, rootNavigator: true),
+      sale,
+      offerCashChange: offerCashChange,
+    );
   }
+
+  int get _orderTotal => max(
+    0,
+    _lines.values.fold<int>(0, (sum, line) => sum + _kitchenLineTotal(line)) -
+        _grossDiscount,
+  );
 
   Sale? _currentSale(String transactionId, String paymentMethod) {
     final store = ref.read(appStoreProvider);
     final customer = _customer(store);
     if (customer == null) return null;
     final lines = _lines.values.toList(growable: false);
-    final total = max(
-      0,
-      lines.fold<int>(0, (sum, line) => sum + _kitchenLineTotal(line)) -
-          _grossDiscount,
-    );
+    final total = _orderTotal;
     return Sale(
       localId: 'server-$transactionId',
       serverId: transactionId,
@@ -1146,7 +1157,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         if (printCustomerBill) await _printSavedOrderBill(sale);
         if (!mounted) return;
         _resetOrder();
-        await _showCustomerOrder(sale);
+        await _showCustomerOrder(sale, offerCashChange: true);
         return;
       }
       var transactionId = _savedTransactionId;
@@ -1218,7 +1229,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             ? 'Order #$transactionId paid. Receipt sent to the billing printer; kitchen printing is continuing.'
             : 'Order #$transactionId billed and paid.',
       );
-      await _showCustomerOrder(sale);
+      await _showCustomerOrder(sale, offerCashChange: true);
     } on ApiException catch (error) {
       if (!mounted) return;
       if (error.statusCode == 403 && _savedTransactionId != null) {
@@ -1243,7 +1254,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           if (printCustomerBill) await _printSavedOrderBill(sale);
           if (!mounted) return;
           _resetOrder();
-          await _showCustomerOrder(sale);
+          await _showCustomerOrder(sale, offerCashChange: true);
         } catch (queueError) {
           if (mounted) {
             _show('Unable to save this paid order offline: $queueError');
@@ -2320,11 +2331,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       (sum, line) => sum + line.subtotal,
     );
     final tax = _lines.values.fold<int>(0, (sum, line) => sum + line.tax);
-    final total = max(
-      0,
-      _lines.values.fold<int>(0, (sum, line) => sum + _kitchenLineTotal(line)) -
-          _grossDiscount,
-    );
+    final total = _orderTotal;
     _rearDisplay.update(
       _lines.values.toList(growable: false),
       total,

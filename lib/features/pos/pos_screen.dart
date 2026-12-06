@@ -30,6 +30,7 @@ import '../settings/application/payment_method_settings_controller.dart';
 import '../settings/application/order_type_settings_controller.dart';
 import '../zatca/presentation/zatca_controller.dart';
 import 'customer_display.dart';
+import 'last_cash_sale.dart';
 import 'rear_customer_display.dart';
 
 bool get _autofocusDialogSearch => switch (defaultTargetPlatform) {
@@ -8700,7 +8701,8 @@ class _CurrentOrder extends ConsumerWidget {
       rearDisplay?.complete(sale, arabic: isArabic);
       Navigator.pop(sheetContext);
       router.go('/pos');
-      unawaited(showCustomerDisplay(navigator, sale));
+      ref.read(lastCashSaleProvider.notifier).record(sale);
+      unawaited(showCustomerDisplay(navigator, sale, offerCashChange: true));
       final printerState = ref.read(printerControllerProvider);
       if (!printerState.settings.posPrintingEnabled) {
         messenger.showSnackBar(

@@ -9,6 +9,7 @@ import '../../store/app_store.dart';
 import '../../settings/application/pos_operating_mode_controller.dart';
 import '../domain/cash_register_entities.dart';
 import 'cash_register_controller.dart';
+import 'register_reports.dart';
 
 Future<void> showCashRegisterDialog(BuildContext context, WidgetRef ref) async {
   final mobile = MediaQuery.sizeOf(context).width < 700;
@@ -86,6 +87,18 @@ class _CashRegisterWorkspaceState extends ConsumerState<CashRegisterWorkspace> {
       child: Column(
         children: [
           _Header(
+            onHistory: access == null
+                ? null
+                : () => showDialog<void>(
+                    context: context,
+                    builder: (_) => RegisterHistoryDialog(
+                      locations: {
+                        for (final location in locations)
+                          location.id: location.name,
+                      },
+                      labels: _paymentLabels(),
+                    ),
+                  ),
             onRefresh: () =>
                 ref.read(cashRegisterControllerProvider.notifier).refresh(),
           ),
@@ -342,32 +355,45 @@ class _CashRegisterWorkspaceState extends ConsumerState<CashRegisterWorkspace> {
     return result;
   }
 
+  Map<String, String> _paymentLabels() => {
+    for (final option in ref.read(appStoreProvider).paymentOptions)
+      option.code: option.label,
+  };
+
   Future<void> _close(CashRegisterSummary summary) async {
-    final paymentLabels = {
-      for (final option in ref.read(appStoreProvider).paymentOptions)
-        option.code: option.label,
-    };
-    final payload = await showDialog<Map<String, dynamic>>(
+    final paymentLabels = _paymentLabels();
+    final register = ref.read(cashRegisterControllerProvider).asData?.value;
+    final location = ref
+        .read(appStoreProvider)
+        .locations
+        .where((entry) => entry.id == register?.locationId)
+        .firstOrNull;
+    final controller = ref.read(cashRegisterControllerProvider.notifier);
+    final closed = await showDialog<({RegisterReport report, bool print})>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _RegisterReconciliationDialog(
         summary: summary,
         paymentLabels: paymentLabels,
+        location: location?.name ?? '',
+        onClose: (payload) {
+          final current = ref
+              .read(cashRegisterControllerProvider)
+              .asData
+              ?.value;
+          if (current?.id != summary.registerId) {
+            throw StateError(
+              'The open register changed. Reopen reconciliation.',
+            );
+          }
+          return controller.close(payload);
+        },
       ),
     );
-    if (payload == null) return;
-    try {
-      final result = await ref
-          .read(cashRegisterControllerProvider.notifier)
-          .close(payload);
-      if (mounted) {
-        _notice(
-          'Register closed. Variance: ${_money(result.variance.values.fold(0, (a, b) => a + b))}',
-        );
-      }
-    } catch (error) {
-      _notice(_message(error));
-    }
+    if (closed == null || !mounted) return;
+    if (closed.print) await closed.report.printWithFeedback(context);
+    if (!mounted) return;
+    await showDialog<void>(context: context, builder: (_) => closed.report);
   }
 
   void _notice(String message) {
@@ -382,10 +408,14 @@ class _RegisterReconciliationDialog extends StatefulWidget {
   const _RegisterReconciliationDialog({
     required this.summary,
     required this.paymentLabels,
+    required this.location,
+    required this.onClose,
   });
 
   final CashRegisterSummary summary;
   final Map<String, String> paymentLabels;
+  final String location;
+  final Future<CashRegisterSummary> Function(Map<String, dynamic>) onClose;
 
   @override
   State<_RegisterReconciliationDialog> createState() =>
@@ -396,6 +426,8 @@ class _RegisterReconciliationDialogState
     extends State<_RegisterReconciliationDialog> {
   late final Map<String, TextEditingController> _actualControllers;
   final _noteController = TextEditingController();
+  bool _closing = false;
+  String? _closeError;
 
   List<String> get _methods {
     const preferred = [
@@ -474,157 +506,203 @@ class _RegisterReconciliationDialogState
   @override
   Widget build(BuildContext context) {
     final totalVariance = _actualTotal - widget.summary.expectedTotal;
-    return AlertDialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      titlePadding: const EdgeInsets.fromLTRB(24, 22, 16, 0),
-      contentPadding: const EdgeInsets.fromLTRB(24, 18, 24, 8),
-      actionsPadding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: const Color(0xFFE7F3EF),
-              borderRadius: BorderRadius.circular(11),
+    return PopScope(
+      canPop: !_closing,
+      child: AlertDialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        titlePadding: const EdgeInsets.fromLTRB(24, 22, 16, 0),
+        contentPadding: const EdgeInsets.fromLTRB(24, 18, 24, 8),
+        actionsPadding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE7F3EF),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: const Icon(
+                Icons.fact_check_outlined,
+                color: AppColors.primary,
+              ),
             ),
-            child: const Icon(
-              Icons.fact_check_outlined,
-              color: AppColors.primary,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Close and reconcile',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    [
+                      if (widget.summary.registerId.isNotEmpty)
+                        'Register #${widget.summary.registerId}',
+                      if (widget.summary.status.isNotEmpty)
+                        _statusLabel(widget.summary.status),
+                      'Review expected totals and enter the amounts counted.',
+                    ].join(' • '),
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w400,
+                    ),
+                  ),
+                ],
+              ),
             ),
+            IconButton(
+              tooltip: context.tr('Close'),
+              onPressed: _closing ? null : () => Navigator.pop(context),
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * .78,
           ),
-          const SizedBox(width: 12),
-          Expanded(
+          child: SizedBox(
+            width: 780,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
-                  'Close and reconcile',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+                _ReconciliationTotals(
+                  expected: widget.summary.expectedTotal,
+                  actual: _actualTotal,
+                  variance: totalVariance,
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  [
-                    if (widget.summary.registerId.isNotEmpty)
-                      'Register #${widget.summary.registerId}',
-                    if (widget.summary.status.isNotEmpty)
-                      _statusLabel(widget.summary.status),
-                    'Review expected totals and enter the amounts counted.',
-                  ].join(' • '),
-                  style: const TextStyle(
-                    color: AppColors.muted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w400,
+                const SizedBox(height: 14),
+                Flexible(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => Container(
+                      decoration: BoxDecoration(
+                        border: Border.all(color: const Color(0xFFDDE5E1)),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (constraints.maxWidth >= 650)
+                            const _ReconciliationTableHeader(),
+                          Flexible(
+                            child: ListView.separated(
+                              shrinkWrap: true,
+                              itemCount: _methods.length,
+                              separatorBuilder: (_, __) => const Divider(
+                                height: 1,
+                                color: Color(0xFFE7ECE9),
+                              ),
+                              itemBuilder: (_, index) {
+                                final method = _methods[index];
+                                return _ReconciliationRow(
+                                  method: method,
+                                  label: _paymentLabel(method),
+                                  expected:
+                                      widget.summary.expectedTotals[method] ??
+                                      0,
+                                  variance: _variance(method),
+                                  controller: _actualControllers[method]!,
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    context.tr('Closing note'),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _noteController,
+                  minLines: 1,
+                  maxLines: 2,
+                  maxLength: 500,
+                  decoration: InputDecoration(
+                    hintText: context.tr(
+                      'Add a note about this register closing (optional)',
+                    ),
+                    prefixIcon: const Icon(Icons.notes_rounded),
+                    counterText: '',
+                    isDense: true,
                   ),
                 ),
               ],
             ),
           ),
-          IconButton(
-            tooltip: context.tr('Close'),
-            onPressed: () => Navigator.pop(context),
-            icon: const Icon(Icons.close),
+        ),
+        actionsAlignment: MainAxisAlignment.end,
+        actions: [
+          if (_closeError case final message?)
+            Text(
+              message,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          OutlinedButton.icon(
+            onPressed: _closing
+                ? null
+                : () => RegisterReport(
+                    draft: true,
+                    summary: CashRegisterSummary(
+                      registerId: widget.summary.registerId,
+                      status: widget.summary.status,
+                      expectedTotals: widget.summary.expectedTotals,
+                      actualTotals: {
+                        for (final method in _methods) method: _actual(method),
+                      },
+                      variance: {
+                        for (final method in _methods)
+                          method: _variance(method),
+                      },
+                      expectedTotal: widget.summary.expectedTotal,
+                      actualTotal: _actualTotal,
+                    ),
+                    labels: widget.paymentLabels,
+                    note: _noteController.text,
+                  ).printWithFeedback(context),
+            icon: const Icon(Icons.print_outlined),
+            label: const Text('Print draft'),
+          ),
+          TextButton(
+            onPressed: _closing ? null : () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          OutlinedButton(
+            onPressed: _closing ? null : () => _submit(print: false),
+            child: const Text('Close register'),
+          ),
+          FilledButton.icon(
+            onPressed: _closing ? null : () => _submit(print: true),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            ),
+            icon: _closing
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.print_outlined),
+            label: Text(
+              context.tr(_closing ? 'Closing register…' : 'Close and print'),
+            ),
           ),
         ],
       ),
-      content: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * .78,
-        ),
-        child: SizedBox(
-          width: 780,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _ReconciliationTotals(
-                expected: widget.summary.expectedTotal,
-                actual: _actualTotal,
-                variance: totalVariance,
-              ),
-              const SizedBox(height: 14),
-              Flexible(
-                child: LayoutBuilder(
-                  builder: (context, constraints) => Container(
-                    decoration: BoxDecoration(
-                      border: Border.all(color: const Color(0xFFDDE5E1)),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (constraints.maxWidth >= 650)
-                          const _ReconciliationTableHeader(),
-                        Flexible(
-                          child: ListView.separated(
-                            shrinkWrap: true,
-                            itemCount: _methods.length,
-                            separatorBuilder: (_, __) => const Divider(
-                              height: 1,
-                              color: Color(0xFFE7ECE9),
-                            ),
-                            itemBuilder: (_, index) {
-                              final method = _methods[index];
-                              return _ReconciliationRow(
-                                method: method,
-                                label: _paymentLabel(method),
-                                expected:
-                                    widget.summary.expectedTotals[method] ?? 0,
-                                variance: _variance(method),
-                                controller: _actualControllers[method]!,
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  context.tr('Closing note'),
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _noteController,
-                minLines: 1,
-                maxLines: 2,
-                maxLength: 500,
-                decoration: InputDecoration(
-                  hintText: context.tr(
-                    'Add a note about this register closing (optional)',
-                  ),
-                  prefixIcon: const Icon(Icons.notes_rounded),
-                  counterText: '',
-                  isDense: true,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton.icon(
-          onPressed: _submit,
-          style: FilledButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          ),
-          icon: const Icon(Icons.lock_outline),
-          label: const Text('Confirm and close register'),
-        ),
-      ],
     );
   }
 
@@ -654,15 +732,48 @@ class _RegisterReconciliationDialogState
         : status;
   }
 
-  void _submit() {
-    final actuals = {for (final method in _methods) method: _actual(method)};
-    if (actuals.values.any((amount) => amount < 0)) return;
-    Navigator.pop(context, {
-      'closing_amount': actuals['cash'] ?? 0,
-      'actual_totals': actuals,
-      if (_noteController.text.trim().isNotEmpty)
-        'closing_note': _noteController.text.trim(),
+  Future<void> _submit({required bool print}) async {
+    if (_closing) return;
+    final actuals = {
+      for (final method in _methods)
+        method: double.tryParse(_actualControllers[method]!.text.trim()),
+    };
+    if (actuals.values.any(
+      (amount) => amount == null || !amount.isFinite || amount < 0,
+    )) {
+      setState(() => _closeError = context.tr('Enter valid counted amounts.'));
+      return;
+    }
+
+    final note = _noteController.text.trim();
+    setState(() {
+      _closing = true;
+      _closeError = null;
     });
+    try {
+      final summary = await widget.onClose({
+        'closing_amount': actuals['cash'] ?? 0,
+        'actual_totals': actuals,
+        if (note.isNotEmpty) 'closing_note': note,
+      });
+      if (!mounted) return;
+      Navigator.pop(context, (
+        report: RegisterReport(
+          summary: summary,
+          labels: widget.paymentLabels,
+          note: note,
+          location: widget.location,
+          closedAt: DateTime.now(),
+        ),
+        print: print,
+      ));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _closing = false;
+        _closeError = _message(error);
+      });
+    }
   }
 }
 
@@ -984,8 +1095,9 @@ IconData _paymentIcon(String method) => switch (method) {
 };
 
 class _Header extends StatelessWidget {
-  const _Header({required this.onRefresh});
+  const _Header({required this.onRefresh, this.onHistory});
   final VoidCallback onRefresh;
+  final VoidCallback? onHistory;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -1019,6 +1131,11 @@ class _Header extends StatelessWidget {
               ),
             ],
           ),
+        ),
+        IconButton(
+          tooltip: context.tr('Day close history'),
+          onPressed: onHistory,
+          icon: const Icon(Icons.history),
         ),
         IconButton(
           tooltip: context.tr('Refresh'),
