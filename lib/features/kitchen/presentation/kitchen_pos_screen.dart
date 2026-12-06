@@ -975,7 +975,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     try {
       final store = ref.read(appStoreProvider);
       final printers = ref.read(printerControllerProvider);
-      await ref
+      final printed = await ref
           .read(invoiceLayoutControllerProvider.notifier)
           .printSale(
             sale: order,
@@ -986,7 +986,14 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
                 Localizations.localeOf(context).languageCode.toLowerCase() ==
                 'ar',
           );
-      if (mounted) _show('Bill sent to the selected billing printer.');
+      if (!printed) {
+        throw StateError('The billing printer did not accept the receipt.');
+      }
+      if (mounted) {
+        _show(order.serverId == null
+            ? 'Provisional receipt sent to the billing printer.'
+            : 'Bill sent to the selected billing printer.');
+      }
     } catch (error) {
       if (mounted) _show('Unable to print this bill: $error');
     }
