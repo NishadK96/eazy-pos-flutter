@@ -52,6 +52,10 @@ class ConnectorReceiptLayout {
   final _Json _receipt;
   final _Json _spec;
   String? get design => _spec['source_design'] as String?;
+  bool get _finishSupProvisional =>
+      _spec['contract'] == 'connector-provisional-layout' &&
+      _spec['design_version'] == 'sup-bilingual-aren-80mm@1';
+
   late final _Json _typography = _object(_spec['typography']);
   late final _Json _money = _object(_spec['money']);
   final _families = <String, String>{};
@@ -224,7 +228,16 @@ class ConnectorReceiptLayout {
             _present(_value(scope, condition['absent']))) {
       return pw.SizedBox();
     }
-    final padding = _edges(node['padding_mm']);
+    final specifiedPadding = _edges(node['padding_mm']);
+    // Keep the amounts and right-aligned labels clear of the printed border.
+    final padding = _finishSupProvisional && node['type'] == 'box'
+        ? pw.EdgeInsets.fromLTRB(
+            math.max(specifiedPadding.left, 1.5 * PdfPageFormat.mm),
+            specifiedPadding.top,
+            math.max(specifiedPadding.right, 1.5 * PdfPageFormat.mm),
+            specifiedPadding.bottom,
+          )
+        : specifiedPadding;
     final margin = _edges(node['margin_mm']);
     final inner = width - padding.horizontal - margin.horizontal;
     if (inner <= 0) throw const FormatException('Invalid receipt node width.');
@@ -462,6 +475,10 @@ class ConnectorReceiptLayout {
   }
 
   Future<pw.Widget> _text(_Json node, double width, _Json scope) async {
+    final requestedSize = _mm(node['size_pt'] ?? _typography['base_size_pt']);
+    final pointSize = _finishSupProvisional
+        ? math.max(requestedSize, 8.75)
+        : requestedSize;
     final spans = <InlineSpan>[];
     final placeholders = <PlaceholderDimensions>[];
     final images = <ui.Image>[];
@@ -482,7 +499,11 @@ class ConnectorReceiptLayout {
       final bold =
           (money ? _money['weight'] ?? node['weight'] : node['weight']) ==
           'bold';
-      final arabic = _family('arabic', bold);
+      // The regular Arabic face loses fine strokes at small thermal sizes.
+      final arabic = _family(
+        'arabic',
+        bold || (_finishSupProvisional && requestedSize <= 9.5),
+      );
       final latin = _family('latin', bold);
       final preferred = money ? _money['font'] : node['font'];
       void addText(String text, {bool numeric = false}) {
@@ -496,7 +517,14 @@ class ConnectorReceiptLayout {
               style: TextStyle(
                 fontFamily: family,
                 fontFamilyFallback: [family == latin ? arabic : latin],
-                fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+                // Each pinned font file is registered as its own family.
+                // Avoid synthetic bold on top of the actual bold face.
+                fontWeight: bold && !_finishSupProvisional
+                    ? FontWeight.bold
+                    : FontWeight.normal,
+                fontFeatures: _finishSupProvisional && numeric
+                    ? const [ui.FontFeature.tabularFigures()]
+                    : null,
               ),
             ),
           );
@@ -559,8 +587,8 @@ class ConnectorReceiptLayout {
       text: TextSpan(
         children: spans,
         style: TextStyle(
-          color: Color(0xff000000 | color),
-          fontSize: _mm(node['size_pt'] ?? _typography['base_size_pt']),
+          color: Color(_finishSupProvisional ? 0xff000000 : 0xff000000 | color),
+          fontSize: pointSize,
           height: _mm(_typography['line_height']),
         ),
       ),
