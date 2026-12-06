@@ -12,6 +12,171 @@ import 'package:eazy_pos/features/vouchers/domain/voucher_entities.dart';
 import 'package:eazy_pos/features/backend/domain/backend_repository.dart';
 
 void main() {
+  test('account context accepts ERP-scoped locations for admins', () async {
+    final api = Api(
+      client: MockClient(
+        (request) async => http.Response(
+          '{"data":{"is_admin":true,"permissions":[],"locations":[{"id":78,"location_id":"BRANCH"}]}}',
+          200,
+        ),
+      ),
+    );
+    final access = await api.connectorAccess('token');
+    expect(access.allows('quotation.update'), isTrue);
+    expect(access.allows('edit_product_price_from_pos_screen'), isTrue);
+    expect(access.allowsLocation('78'), isTrue);
+    expect(access.allowsLocation('BRANCH'), isFalse);
+  });
+
+  test(
+    'saved quotation update preserves line identity and omits advances',
+    () async {
+      final api = Api(
+        client: MockClient((request) async {
+          expect(request.url.path, endsWith('/connector/api/sell/145'));
+          expect(request.headers['authorization'], 'Bearer token');
+          if (request.method == 'GET') {
+            return http.Response(
+              jsonEncode({
+                'data': [
+                  {
+                    'id': 145,
+                    'status': 'draft',
+                    'sub_status': 'quotation',
+                    'sell_lines': [
+                      {
+                        'id': 612,
+                        'product_id': 4,
+                        'quantity': '1.0000',
+                        'unit_price_inc_tax': '115.0000',
+                        'product': {'name': 'Service'},
+                      },
+                      {
+                        'id': 613,
+                        'product_id': 5,
+                        'quantity': '1.0000',
+                        'unit_price_inc_tax': '20.0000',
+                        'product': {'name': 'Part'},
+                      },
+                    ],
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          expect(request.method, 'PUT');
+          expect(jsonDecode(request.body), {
+            'status': 'draft',
+            'sub_status': 'quotation',
+            'is_quotation': 1,
+            'products': [
+              {'sell_line_id': 612, 'quantity': 2, 'unit_price_inc_tax': 115},
+              {'sell_line_id': 613, 'quantity': 1, 'unit_price_inc_tax': 20},
+            ],
+          });
+          return http.Response(
+            '{"id":145,"totals":{"final_total":"250.00"}}',
+            200,
+          );
+        }),
+      );
+      final lines = await api.quotationEditLines('token', '145');
+      expect(lines.first.name, 'Service');
+      final first = lines.first;
+      final total = await api.updateQuotation('token', '145', [
+        (
+          id: first.id,
+          newProduct: first.newProduct,
+          name: first.name,
+          quantity: '2',
+          unitPriceIncludingTax: first.unitPriceIncludingTax,
+          modifiers: first.modifiers,
+        ),
+        lines.last,
+      ]);
+      expect(total, 25000);
+    },
+  );
+
+  test('saved quotation can replace a product and send edited details', () async {
+    final api = Api(
+      client: MockClient((request) async {
+        final body = jsonDecode(request.body) as Map;
+        expect(body['quotation_terms'], 'Revised terms');
+        expect(body['products'], [
+          {
+            'product_id': 4,
+            'variation_id': 24,
+            'tax_rate_id': 3,
+            'quantity': 2,
+            'unit_price_inc_tax': 115,
+          },
+        ]);
+        expect(body.containsKey('quotation_advance'), isFalse);
+        return http.Response(
+          '{"id":145,"final_total":"230.00","quotation_terms":"Revised terms"}',
+          200,
+        );
+      }),
+    );
+    List<String>? unconfirmed;
+    final total = await api.updateQuotation(
+      'token',
+      '145',
+      [
+        (
+          id: -1,
+          newProduct: const Product(
+            id: '4',
+            variationId: '24',
+            taxId: '3',
+            name: 'Service',
+            sku: '',
+            barcode: '',
+            categoryId: '',
+            purchasePrice: 0,
+            sellingPrice: 11500,
+            stock: 0,
+            minimumStock: 0,
+          ),
+          name: 'Service',
+          quantity: '2',
+          unitPriceIncludingTax: '115',
+          modifiers: <Map<String, dynamic>>[],
+        ),
+      ],
+      details: {'quotation_terms': 'Revised terms'},
+      onUnconfirmedDetails: (fields) => unconfirmed = fields,
+    );
+    expect(total, 23000);
+    expect(unconfirmed, isEmpty);
+  });
+
+  test(
+    'customer advances expose their linked quotation and remaining amount',
+    () async {
+      final api = Api(
+        client: MockClient((request) async {
+          expect(request.url.queryParameters['contact_id'], '21');
+          expect(request.url.queryParameters['location_id'], '7');
+          return http.Response(
+            '{"data":[{"id":17,"quotation_id":145,"amount":"150.00","remaining":"100.00"}]}',
+            200,
+          );
+        }),
+      );
+      final page = await api.customerAdvances(
+        'token',
+        contactId: 21,
+        locationId: 7,
+      );
+      expect(page.items.single.quotationId, '145');
+      expect(page.items.single.remainingMinor, 10000);
+    },
+  );
+
+
   test('POS lookup requests one filtered page per search', () async {
     final requests = <Uri>[];
     final api = Api(

@@ -842,6 +842,15 @@ class PaymentAllocation {
   final String reference;
 }
 
+typedef QuotationEditLine = ({
+  int id,
+  Product? newProduct,
+  String name,
+  String quantity,
+  String unitPriceIncludingTax,
+  List<Map<String, dynamic>> modifiers,
+});
+
 class Sale {
   const Sale({
     required this.localId,

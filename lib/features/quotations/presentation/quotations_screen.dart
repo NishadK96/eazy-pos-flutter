@@ -20,6 +20,8 @@ import '../../invoice_layouts/domain/invoice_layout_entities.dart';
 import '../../printers/application/printer_controller.dart';
 import '../../printers/application/printer_document_service.dart';
 import '../../invoice_layouts/presentation/invoice_layout_controller.dart';
+import '../../settings/application/pos_operating_mode_controller.dart';
+import 'quotation_edit_dialog.dart';
 
 final quotationsProvider = FutureProvider.autoDispose<List<Sale>>(
   (ref) => ref.read(backendControllerProvider.notifier).loadQuotations(),
@@ -46,6 +48,7 @@ class _QuotationsScreenState extends ConsumerState<QuotationsScreen> {
   @override
   Widget build(BuildContext context) {
     final result = ref.watch(quotationsProvider);
+    ref.watch(posRoleAccessProvider);
     final compact = MediaQuery.sizeOf(context).width < 760;
     return PagePad(
       child: RefreshIndicator(
@@ -220,6 +223,7 @@ class _QuotationsScreenState extends ConsumerState<QuotationsScreen> {
                   _Actions(
                     busy: busy,
                     onView: () => _showDetails(sale),
+                    onEdit: () => _edit(sale),
                     onPreview: () => _preview(sale),
                     onPrint: () => _print(sale),
                     onDownload: () => _export(sale, share: false),
@@ -291,6 +295,7 @@ class _QuotationsScreenState extends ConsumerState<QuotationsScreen> {
               child: _Actions(
                 busy: busy,
                 onView: () => _showDetails(sale),
+                onEdit: () => _edit(sale),
                 onPreview: () => _preview(sale),
                 onPrint: () => _print(sale),
                 onDownload: () => _export(sale, share: false),
@@ -303,10 +308,56 @@ class _QuotationsScreenState extends ConsumerState<QuotationsScreen> {
     );
   }
 
+  Future<void> _edit(Sale sale) async {
+    final access = ref.read(posRoleAccessProvider).asData?.value.access;
+    final reason = switch (access) {
+      _ when sale.serverId?.isNotEmpty != true || sale.status != 'draft' =>
+        'Only saved draft quotations can be edited.',
+      null => 'Quotation permissions are unavailable. Refresh and try again.',
+      _ when !access.allowsLocation(sale.locationId) =>
+        'Your account does not have access to edit at this quotation’s location.',
+      _
+          when !access.allows('quotation.update') &&
+              !access.allows('sell.update') =>
+        'Ask your administrator for Quotation Update or Sell Update permission.',
+      _ => null,
+    };
+    if (reason != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Edit quotation'),
+          content: Text(reason),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    final updated = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => QuotationEditDialog(
+        quotation: sale,
+        canEditPrice:
+            access?.allows('edit_product_price_from_pos_screen') ?? false,
+      ),
+    );
+    if (mounted && updated == true) ref.invalidate(quotationsProvider);
+  }
+
   Future<void> _showDetails(Sale sale) => showDialog<void>(
     context: context,
     builder: (dialogContext) => _QuotationDetails(
       sale: sale,
+      onEdit: () {
+        Navigator.pop(dialogContext);
+        _edit(sale);
+      },
       onPreview: () {
         Navigator.pop(dialogContext);
         _preview(sale);
@@ -471,12 +522,14 @@ class _Actions extends StatelessWidget {
   const _Actions({
     required this.busy,
     required this.onView,
+    required this.onEdit,
     required this.onPreview,
     required this.onPrint,
     required this.onDownload,
     required this.onShare,
   });
   final bool busy;
+  final VoidCallback onEdit;
   final VoidCallback onView, onPreview, onPrint, onDownload, onShare;
 
   @override
@@ -509,10 +562,15 @@ class _Actions extends StatelessWidget {
         ),
         PopupMenuButton<String>(
           tooltip: context.tr('More actions'),
-          onSelected: (value) => value == 'download' ? onDownload() : onShare(),
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'download', child: Text('Download PDF')),
-            PopupMenuItem(value: 'share', child: Text('Share PDF')),
+          onSelected: (value) => switch (value) {
+            'edit' => onEdit(),
+            'download' => onDownload(),
+            _ => onShare(),
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'edit', child: Text('Edit quotation')),
+            const PopupMenuItem(value: 'download', child: Text('Download PDF')),
+            const PopupMenuItem(value: 'share', child: Text('Share PDF')),
           ],
         ),
       ],
@@ -523,13 +581,14 @@ class _Actions extends StatelessWidget {
 class _QuotationDetails extends StatelessWidget {
   const _QuotationDetails({
     required this.sale,
+    required this.onEdit,
     required this.onPreview,
     required this.onPrint,
     required this.onDownload,
     required this.onShare,
   });
   final Sale sale;
-  final VoidCallback onPreview, onPrint, onDownload, onShare;
+  final VoidCallback onEdit, onPreview, onPrint, onDownload, onShare;
 
   @override
   Widget build(BuildContext context) => Dialog(
@@ -677,6 +736,11 @@ class _QuotationDetails extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
+                TextButton.icon(
+                  onPressed: onEdit,
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('Edit quotation'),
+                ),
                 TextButton.icon(
                   onPressed: onShare,
                   icon: const Icon(Icons.share_outlined),

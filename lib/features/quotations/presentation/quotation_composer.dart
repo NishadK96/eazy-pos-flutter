@@ -9,8 +9,10 @@ import '../../../shared/widgets/modifier_selection_dialog.dart';
 import '../../../shared/widgets/ui.dart';
 import '../../backend/presentation/backend_controller.dart';
 import '../../home/module_screens.dart' show PagePad;
-import '../../pos/pos_screen.dart' show showQuotationSaveDialog;
+import '../../pos/pos_screen.dart'
+    show showQuotationSaveDialog, showUnitPriceEditor;
 import '../../store/app_store.dart';
+import '../../settings/application/pos_operating_mode_controller.dart';
 import 'quotations_screen.dart';
 
 class QuotationComposer extends ConsumerStatefulWidget {
@@ -31,7 +33,9 @@ class _QuotationComposerState extends ConsumerState<QuotationComposer> {
     final modifiers = await selectProductModifiers(context, product);
     if (!mounted || modifiers == null || _busy) return;
     final line = CartLine(product: product, modifiers: modifiers);
-    final index = _lines.indexWhere((entry) => entry.lineId == line.lineId);
+    final index = _lines.indexWhere(
+      (entry) => entry.lineId == line.lineId && entry.unitPriceOverride == null,
+    );
     setState(() {
       if (index < 0) {
         _lines.add(line);
@@ -112,6 +116,14 @@ class _QuotationComposerState extends ConsumerState<QuotationComposer> {
   @override
   Widget build(BuildContext context) {
     final store = ref.watch(appStoreProvider);
+    final canEditPrice =
+        ref
+            .watch(posRoleAccessProvider)
+            .asData
+            ?.value
+            .access
+            .allows('edit_product_price_from_pos_screen') ??
+        false;
     final customer = store.customers
         .where((entry) => entry.id == _customer?.id)
         .firstOrNull;
@@ -236,7 +248,7 @@ class _QuotationComposerState extends ConsumerState<QuotationComposer> {
                     if (_lines.isEmpty)
                       const EmptyState('Add products to start a quotation.'),
                     for (var index = 0; index < _lines.length; index++)
-                      _lineTile(index),
+                      _lineTile(index, canEditPrice: canEditPrice),
                     if (_lines.isNotEmpty)
                       Align(
                         alignment: AlignmentDirectional.centerEnd,
@@ -297,13 +309,42 @@ class _QuotationComposerState extends ConsumerState<QuotationComposer> {
     );
   }
 
-  Widget _lineTile(int index) {
+  Future<void> _editPrice(CartLine line) async {
+    final amount = await showUnitPriceEditor(
+      context,
+      line,
+      priceLabel: line.product.sellingPriceIncludesTax
+          ? 'Unit price including tax'
+          : 'Unit price excluding tax',
+    );
+    if (!mounted || _busy || amount == null) return;
+    final index = _lines.indexOf(line);
+    if (index == -1) return;
+    setState(() {
+      _lines[index] = line.copyWith(
+        unitPriceOverride: amount < 0 ? null : amount,
+        clearUnitPriceOverride: amount < 0,
+      );
+    });
+  }
+
+  Widget _lineTile(int index, {required bool canEditPrice}) {
     final line = _lines[index];
+    final price =
+        '${line.quantity.toStringAsFixed(0)} × ${money(line.unitPriceIncludingTax)}';
     return ListTile(
       title: Text(line.product.displayName(context.isArabic)),
-      subtitle: Text(
-        '${line.quantity.toStringAsFixed(0)} × ${money(line.unitPriceIncludingTax)}',
-      ),
+      subtitle: !canEditPrice
+          ? Text(price)
+          : Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                onPressed: _busy ? null : () => _editPrice(line),
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: Text(price),
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              ),
+            ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

@@ -65,6 +65,17 @@ extension LocalizationBuildContext on BuildContext {
 
 const Map<String, String> _ar = {
   'Save and print': 'حفظ وطباعة',
+  'Edit quotation': 'تعديل عرض السعر',
+  'Quotation updated': 'تم تحديث عرض السعر',
+  'Unit price including tax': 'سعر الوحدة شامل الضريبة',
+  'Unit price excluding tax': 'سعر الوحدة قبل الضريبة',
+  'Enter a valid quantity': 'أدخل كمية صحيحة',
+  'Available advance': 'الدفعة المقدمة المتاحة',
+  'Unapplied advance': 'المبلغ المتبقي من الدفعة المقدمة',
+  'Advance balance unavailable. Retry':
+      'تعذّر عرض رصيد الدفعة المقدمة. حاول مرة أخرى',
+  'Your account can change quantities. Price changes require permission.':
+      'يمكن لحسابك تعديل الكميات. تعديل الأسعار يتطلب صلاحية.',
   'Quotation saved. Printing did not complete.': 'تم حفظ عرض السعر، لكن الطباعة لم تكتمل.',
   'Open the quotation list to print the saved quotation.': 'افتح قائمة عروض الأسعار لطباعة العرض المحفوظ.',
   'Counts and filters apply to the current page.':

@@ -7,9 +7,11 @@ class CustomerAdvance {
     required this.amount,
     required this.remaining,
     required this.zatcaStatus,
+    this.quotationId,
   });
 
   final int id;
+  final String? quotationId;
   final String reference, amount, remaining, zatcaStatus;
 
   bool get isZatcaSuccessful =>

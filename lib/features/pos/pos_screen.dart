@@ -4668,6 +4668,19 @@ Future<void> _showUnitPriceEditor(
   WidgetRef ref,
   CartLine line,
 ) async {
+  final amount = await showUnitPriceEditor(context, line);
+  if (amount == null || !context.mounted) return;
+  ref
+      .read(appStoreProvider.notifier)
+      .unitPrice(line.lineId, amount < 0 ? null : amount);
+}
+
+/// Returns a price in minor units, or -1 to restore the catalog price.
+Future<int?> showUnitPriceEditor(
+  BuildContext context,
+  CartLine line, {
+  String priceLabel = 'Unit price',
+}) async {
   if (defaultTargetPlatform == TargetPlatform.android) {
     FocusManager.instance.primaryFocus?.unfocus();
   }
@@ -4685,7 +4698,10 @@ Future<void> _showUnitPriceEditor(
 
       void apply() {
         if (!formKey.currentState!.validate()) return;
-        close((double.parse(controller.text.trim()) * 100).round());
+        close(
+          (double.parse(controller.text.trim().replaceAll(',', '.')) * 100)
+              .round(),
+        );
       }
 
       return AlertDialog(
@@ -4697,7 +4713,7 @@ Future<void> _showUnitPriceEditor(
             autofocus: true,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
-              labelText: context.tr('Unit price'),
+              labelText: context.tr(priceLabel),
               prefixIcon: Padding(
                 padding: EdgeInsets.all(14),
                 child: RiyalSymbol(size: 16),
@@ -4708,8 +4724,13 @@ Future<void> _showUnitPriceEditor(
               ),
             ),
             validator: (value) {
-              final parsed = double.tryParse(value?.trim() ?? '');
-              return parsed == null || parsed < 0
+              final parsed = double.tryParse(
+                value?.trim().replaceAll(',', '.') ?? '',
+              );
+              return parsed == null ||
+                      !parsed.isFinite ||
+                      parsed < 0 ||
+                      parsed > 999999999.99
                   ? context.tr('Enter a valid amount')
                   : null;
             },
@@ -4717,10 +4738,7 @@ Future<void> _showUnitPriceEditor(
           ),
         ),
         actions: [
-          TextButton(
-            onPressed: close,
-            child: Text(context.tr('Cancel')),
-          ),
+          TextButton(onPressed: close, child: Text(context.tr('Cancel'))),
           if (line.unitPriceOverride != null)
             TextButton(
               onPressed: () => close(-1),
@@ -4732,10 +4750,7 @@ Future<void> _showUnitPriceEditor(
     },
   );
   Future<void>.delayed(const Duration(milliseconds: 400), controller.dispose);
-  if (amount == null) return;
-  ref
-      .read(appStoreProvider.notifier)
-      .unitPrice(line.lineId, amount < 0 ? null : amount);
+  return amount;
 }
 
 Future<void> _showGrossDiscountEditor(

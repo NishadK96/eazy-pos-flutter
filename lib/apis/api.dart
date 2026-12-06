@@ -2381,8 +2381,16 @@ class Api {
         ? Map<String, dynamic>.from(data['user'] as Map)
         : const <String, dynamic>{};
     final rawRoles = user['roles'] ?? data['roles'];
+    final locations = data['locations'];
     final rawAllowedLocations =
-        data['allowed_location_ids'] ?? user['allowed_location_ids'];
+        data['allowed_location_ids'] ??
+        user['allowed_location_ids'] ??
+        (locations is List
+            ? locations
+                  .map((location) => _map(location)['id'])
+                  .whereType<Object>()
+                  .toList()
+            : null);
     final allowedLocationIds = rawAllowedLocations is List
         ? rawAllowedLocations
               .map((id) => id.toString().trim())
@@ -3193,6 +3201,146 @@ class Api {
         .toList();
   }
 
+  Future<List<QuotationEditLine>> quotationEditLines(
+    String accessToken,
+    String id,
+  ) async {
+    final data = await _getDataList(
+      Uri.parse(ApiEndPoints.saleUrl(id)),
+      accessToken,
+      'quotation details',
+    );
+    final quotation = data
+        .where((row) => row['id'].toString() == id)
+        .firstOrNull;
+    if (quotation == null ||
+        quotation['status'] != 'draft' ||
+        !(_bool(quotation['is_quotation']) ||
+            quotation['sub_status'] == 'quotation')) {
+      throw const ApiException('This quotation is no longer editable.');
+    }
+    final items = quotation['sell_lines'];
+    if (items is! List || items.isEmpty) {
+      throw const ApiException('No editable quotation lines were returned.');
+    }
+    final rawLines = items.map(_map).toList();
+    final lines = <QuotationEditLine>[];
+    for (final line in rawLines) {
+      if (line['parent_sell_line_id'] != null ||
+          line['children_type'] == 'modifier') {
+        continue;
+      }
+      final lineId = int.tryParse('${line['id']}');
+      final quantity = line['quantity']?.toString() ?? '';
+      final price = line['unit_price_inc_tax']?.toString() ?? '';
+      final count = double.tryParse(quantity);
+      final amount = double.tryParse(price);
+      if (lineId == null ||
+          lineId <= 0 ||
+          count == null ||
+          !count.isFinite ||
+          count <= 0 ||
+          amount == null ||
+          !amount.isFinite ||
+          amount < 0) {
+        throw const ApiException(
+          'The ERP returned an incomplete quotation line.',
+        );
+      }
+      final product = _map(line['product']);
+      final variation = _map(line['variations'])['name']?.toString() ?? '';
+      final name =
+          product['name']?.toString() ?? 'Product #${line['product_id']}';
+      lines.add((
+        id: lineId,
+        newProduct: null,
+        name: variation.isEmpty || variation == 'DUMMY'
+            ? name
+            : '$name · $variation',
+        quantity: quantity,
+        unitPriceIncludingTax: price,
+        modifiers: [
+          for (final modifier
+              in line['modifiers'] is List
+                  ? (line['modifiers'] as List).map(_map)
+                  : rawLines.where(
+                      (child) =>
+                          child['parent_sell_line_id']?.toString() ==
+                              '$lineId' &&
+                          child['children_type'] == 'modifier',
+                    ))
+            {
+              'sell_line_id': modifier['sell_line_id'] ?? modifier['id'],
+              'modifier_group_id':
+                  modifier['modifier_group_id'] ?? modifier['product_id'],
+              'variation_id': modifier['variation_id'],
+              'quantity': modifier['quantity'],
+              'unit_price_inc_tax': modifier['unit_price_inc_tax'],
+            },
+        ],
+      ));
+    }
+    if (lines.isEmpty ||
+        lines.map((line) => line.id).toSet().length != lines.length) {
+      throw const ApiException('The ERP returned invalid quotation lines.');
+    }
+    return lines;
+  }
+
+  Future<int> updateQuotation(
+    String accessToken,
+    String id,
+    List<QuotationEditLine> lines, {
+    Map<String, String> details = const {},
+    void Function(List<String>)? onUnconfirmedDetails,
+  }) async {
+    final response = await _client
+        .put(
+          Uri.parse(ApiEndPoints.saleUrl(id)),
+          headers: _authorizedHeaders(accessToken, json: true),
+          body: jsonEncode({
+            'status': 'draft',
+            'sub_status': 'quotation',
+            'is_quotation': 1,
+            ...details,
+            'products': [
+              for (final line in lines)
+                {
+                  if (line.newProduct case final product?) ...{
+                    'product_id': int.parse(product.id),
+                    'variation_id': int.parse(product.variationId),
+                    'tax_rate_id': int.tryParse(product.taxId),
+                  } else
+                    'sell_line_id': line.id,
+                  'quantity': double.parse(line.quantity),
+                  'unit_price_inc_tax': double.parse(
+                    line.unitPriceIncludingTax,
+                  ),
+                  if (line.modifiers.isNotEmpty) 'modifiers': line.modifiers,
+                },
+            ],
+          }),
+        )
+        .timeout(const Duration(seconds: 30));
+    final result = _requireObject(response, 'quotation update');
+    final total = double.tryParse(
+      '${_map(result['totals'])['final_total'] ?? result['final_total']}',
+    );
+    if (result['id']?.toString() != id ||
+        total == null ||
+        !total.isFinite ||
+        total < 0) {
+      throw const ApiException(
+        'Unable to verify the updated quotation. Refresh the quotation list.',
+      );
+    }
+    onUnconfirmedDetails?.call([
+      for (final entry in details.entries)
+        if ((result[entry.key]?.toString() ?? '') != entry.value) entry.key,
+    ]);
+    return (total * 100).round();
+  }
+
   Future<List<Sale>> kitchenOrders({
     required String accessToken,
     required List<Product> products,
@@ -3466,6 +3614,7 @@ class Api {
         reference: json['reference']?.toString() ?? '',
         amount: json['amount']?.toString() ?? '0.00',
         remaining: json['remaining']?.toString() ?? '0.00',
+        quotationId: json['quotation_id']?.toString(),
         zatcaStatus: json['zatca_status']?.toString() ?? '',
       );
 
