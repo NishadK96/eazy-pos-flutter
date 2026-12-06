@@ -1,5 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -33,10 +34,14 @@ class WindowsRawThermalPrinter {
     final output = BytesBuilder(copy: false)..add([0x1b, 0x40]);
     var pages = 0;
     await for (final page in Printing.raster(pdf, dpi: 203)) {
-      final decoded = img.decodePng(await page.toPng());
-      if (decoded == null) {
-        throw StateError('Could not render the thermal receipt.');
-      }
+      final pixels = page.pixels;
+      final decoded = img.Image.fromBytes(
+        width: page.width,
+        height: page.height,
+        bytes: pixels.buffer,
+        bytesOffset: pixels.offsetInBytes,
+        order: img.ChannelOrder.rgba,
+      );
       final cropped = AndroidBluetoothPrinter.trimTrailingWhitespace(decoded);
       final bitmap = AndroidBluetoothPrinter.strengthenThermalBitmap(
         AndroidBluetoothPrinter.fitToThermalCanvas(cropped, width),
@@ -47,7 +52,9 @@ class WindowsRawThermalPrinter {
     if (pages == 0) throw StateError('The receipt has no printable pages.');
     output.add([0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00]);
 
-    _writeRaw(printer.url, name, output.takeBytes());
+    final printerName = printer.url;
+    final bytes = output.takeBytes();
+    await Isolate.run(() => _writeRaw(printerName, name, bytes));
     return true;
   }
 

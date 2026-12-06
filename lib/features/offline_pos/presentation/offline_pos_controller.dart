@@ -380,7 +380,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
       queue.add(record);
     }
     final updated = current.copyWith(queue: queue);
-    await _storage.save(updated);
+    await _storage.saveQueue(updated.queue);
     state = AsyncData(updated);
     ref.read(appStoreProvider.notifier).addQueuedKitchenSale(sale);
     return sale;

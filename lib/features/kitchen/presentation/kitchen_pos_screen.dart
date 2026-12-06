@@ -1118,20 +1118,37 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _show('No payment methods are enabled for this location.');
       return;
     }
+    final offlineContext = ref.read(offlinePosControllerProvider).value?.context;
+    final canSaveLocally = _savedTransactionId == null &&
+        offlineContext != null &&
+        offlineContext.active &&
+        offlineContext.locationId == locationId &&
+        offlineContext.cashRegisterId == register.id;
+    var saveOffline = _offlineSession;
     final method = await showDialog<PaymentOption>(
       context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: const Text('Select payment method'),
-        children: [
-          for (final option in methods)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(dialogContext, option),
-              child: ListTile(
-                leading: const Icon(Icons.payments_outlined),
-                title: Text(option.label),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => SimpleDialog(
+          title: const Text('Select payment method'),
+          children: [
+            if (canSaveLocally)
+              CheckboxListTile(
+                title: const Text('Save this sale offline'),
+                value: saveOffline,
+                onChanged: _offlineSession
+                    ? null
+                    : (value) => setDialogState(() => saveOffline = value == true),
               ),
-            ),
-        ],
+            for (final option in methods)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(dialogContext, option),
+                child: ListTile(
+                  leading: const Icon(Icons.payments_outlined),
+                  title: Text(option.label),
+                ),
+              ),
+          ],
+        ),
       ),
     );
     if (method == null || !mounted) return;
@@ -1146,7 +1163,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     recordTiming('payment selected');
     setState(() => _sending = true);
     try {
-      final queueLocally = await _shouldQueuePaidOrder(locationId, register.id);
+      final queueLocally = saveOffline && canSaveLocally ||
+          await _shouldQueuePaidOrder(locationId, register.id);
       if (!mounted) return;
       if (queueLocally) {
         recordTiming('checkout path=offline');

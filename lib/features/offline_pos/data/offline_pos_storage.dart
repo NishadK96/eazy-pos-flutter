@@ -39,6 +39,14 @@ class OfflinePosStorage {
     );
   }
 
+  Future<void> saveQueue(List<OfflineSaleRecord> queue) async {
+    final saved = await (await SharedPreferences.getInstance()).setString(
+      _queueKey,
+      jsonEncode(queue.map((item) => item.toJson()).toList()),
+    );
+    if (!saved) throw StateError('Unable to save the offline sale queue.');
+  }
+
   Future<void> save(OfflinePosState state) async {
     final preferences = await SharedPreferences.getInstance();
     final context = state.context;
