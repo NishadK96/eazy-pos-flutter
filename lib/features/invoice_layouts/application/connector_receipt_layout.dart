@@ -15,6 +15,10 @@ class ConnectorReceiptLayout {
   ConnectorReceiptLayout(this._receipt)
     : _spec = _object(_receipt['local_render']);
 
+  ConnectorReceiptLayout.provisional(Map<String, dynamic> spec)
+    : _receipt = const {},
+      _spec = spec;
+
   static const designs = {
     'arabic-simple-80mm': 80,
     'ar-recipt': 80,
@@ -331,6 +335,9 @@ class ConnectorReceiptLayout {
       case 'qr':
         content = _qr(node, inner);
       case 'barcode':
+        if (_spec['contract'] == 'connector-provisional-layout') {
+          throw const FormatException('Barcode in provisional receipt layout.');
+        }
         content = _barcode(node, inner, scope);
       default:
         throw const FormatException('Unsupported receipt layout node.');

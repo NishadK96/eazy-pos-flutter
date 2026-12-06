@@ -2007,6 +2007,29 @@ class Api {
     'offline invoice layout',
   );
 
+  Future<Uint8List> offlineInvoiceLayoutAsset(
+    String token, String layoutId, String url,
+  ) async {
+    final endpoint = Uri.parse(ApiEndPoints.invoiceLayoutsUrl);
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasAuthority || uri.origin != endpoint.origin ||
+        uri.userInfo.isNotEmpty ||
+        uri.pathSegments.length != endpoint.pathSegments.length + 3 ||
+        !uri.path.startsWith('${endpoint.path}/${Uri.encodeComponent(layoutId)}/assets/') ||
+        uri.pathSegments.last.isEmpty ||
+        uri.pathSegments.last.contains('/')) {
+      throw const FormatException('Invalid offline invoice asset URL.');
+    }
+    final request = http.Request('GET', uri)..followRedirects = false;
+    request.headers.addAll(_authorizedHeaders(token));
+    final response = await _client.send(request).timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      await response.stream.drain<void>().timeout(const Duration(seconds: 10));
+      throw const ApiException('Unable to download offline invoice asset.');
+    }
+    return response.stream.toBytes().timeout(const Duration(seconds: 10));
+  }
+
   Future<Uint8List> authenticatedAsset(String accessToken, String url) async {
     final response = await _client
         .get(Uri.parse(url), headers: _authorizedHeaders(accessToken))

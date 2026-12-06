@@ -1,3 +1,4 @@
+import 'package:intl/intl.dart';
 import 'package:flutter/foundation.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -526,11 +527,19 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       final saleId = sale.serverId!;
       return _finalizedSalePdf(saleId);
     }
+    final locationId = sale.locationId.isEmpty ? _locationId : sale.locationId;
+    const documentType = 'pos';
     final offlineLayout =
         await ref
             .read(offlineInvoiceLayoutRepositoryProvider)
-            .load(_locationId, _documentType) ??
-        OfflineTemplateCatalog.bundle(_locationId, _documentType);
+            .load(locationId, documentType) ??
+        OfflineTemplateCatalog.bundle(locationId, documentType);
+    final provisional = await _renderProvisional(
+      sale, offlineLayout, arabic: arabic,
+    );
+    if (provisional != null) {
+      return ErpInvoicePdf(bytes: provisional, fileName: 'Receipt ${sale.invoiceNo}.pdf');
+    }
     final store = ref.read(appStoreProvider);
     final manifest = offlineLayout.manifest;
     final business = manifest['business'] is Map
@@ -546,7 +555,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         '${business['name_en'] ?? business['name'] ?? ''}'.trim();
     final cachedVat =
         '${identity['vat_number'] ?? business['tax_number'] ?? ''}'.trim();
-    final bytes = offlineLayout.manifest['renderer_profile'] != null
+    final bytes = offlineLayout.rendererProfile.isNotEmpty
         ? await PrinterDocumentService.offlineLayoutReceipt(
             sale,
             offlineLayout,
@@ -577,6 +586,152 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       bytes: bytes,
       fileName: 'Invoice ${sale.invoiceNo}.pdf',
     );
+  }
+
+  Future<Uint8List?> _renderProvisional(
+    Sale sale, OfflineInvoiceLayoutBundle bundle, {required bool arabic}
+  ) async {
+    final spec = bundle.manifest['provisional_render'];
+    if (sale.serverId != null ||
+        sale.invoiceNo.isEmpty ||
+        spec is! Map<String, dynamic> ||
+        spec['contract'] != 'connector-provisional-layout' ||
+        spec['contract_version'] != 1 ||
+        spec['default_values'] is! Map<String, dynamic>) {
+      return null;
+    }
+
+    String amount(int minor) => (minor / 100).toStringAsFixed(2);
+    Map<String, dynamic> money(int minor) => {'text': '', 'money': amount(minor)};
+    Map<String, dynamic> row(String name, num quantity, int price, int total) => {
+      'name': name, 'quantity': quantity.toStringAsFixed(2),
+      'price': money(price), 'total': money(total),
+    };
+    final payments = sale.payments.isNotEmpty
+        ? sale.payments
+        : [
+            if (sale.paymentMethod.isNotEmpty && sale.paymentMethod != 'due' &&
+                sale.paymentMethod != 'credit')
+              PaymentAllocation(method: sale.paymentMethod, amount: sale.total),
+          ];
+    final paid = payments.fold(0, (total, payment) => total + payment.amount);
+    final compactValues = {
+      ...spec['default_values'] as Map<String, dynamic>,
+      'invoice': sale.invoiceNo,
+      'date': DateFormat('dd/MM/yyyy HH:mm').format(sale.createdAt.toLocal()),
+      'cashier': ref.read(appStoreProvider).user?.name,
+      'customer_address': sale.customer.address,
+      'items': [
+        for (final line in sale.items) ...[
+          row(
+            arabic && line.product.nameAr.isNotEmpty ? line.product.nameAr : line.product.name,
+            line.quantity,
+            line.unitPriceIncludingTax,
+            line.total - (line.modifierUnitTotalIncludingTax * line.quantity).round(),
+          ),
+          for (final modifier in line.modifiers)
+            row(
+              modifier.name,
+              modifier.quantity * line.quantity,
+              modifier.priceIncludesTax ? modifier.unitPrice :
+                  (modifier.unitPrice * (1 + line.product.taxPercent / 100)).round(),
+              (((modifier.priceIncludesTax ? modifier.unitPrice :
+                  (modifier.unitPrice * (1 + line.product.taxPercent / 100)).round()) *
+                  modifier.quantity) * line.quantity).round(),
+            ),
+        ],
+      ],
+      'summary': {
+        'total': money(sale.total),
+        'vat': money(sale.tax),
+        'tendered': money(paid),
+        'change': money(paid > sale.total ? paid - sale.total : 0),
+        'due': paid < sale.total ? money(sale.total - paid) : null,
+        'payments': [
+          for (final payment in payments)
+            {'label': payment.method, 'amount': money(payment.amount)},
+        ],
+      },
+    };
+    final defaults = spec['default_values'] as Map<String, dynamic>;
+    final cashier = ref.read(appStoreProvider).user?.name;
+    final date = DateFormat('dd/MM/yyyy HH:mm').format(sale.createdAt.toLocal());
+    final Map<String, dynamic> values;
+    switch ((spec['design_version'], spec['provisional_reference_path'])) {
+      case ('arabic-compact@1', 'invoice'):
+        values = compactValues;
+      case ('sup-bilingual-aren-80mm@1', 'meta.invoice_no'):
+      case ('arabic-simple-80mm@1', 'meta.invoice_no'):
+        final arabicSimple = spec['design_version'] == 'arabic-simple-80mm@1';
+        values = {
+          ...defaults,
+          'meta': {
+            ...defaults['meta'] as Map<String, dynamic>,
+            'invoice_no': sale.invoiceNo,
+            'date': date,
+            'cashier': cashier,
+          },
+          'customer': {'name': sale.customer.name, 'address': sale.customer.address},
+          'items': [
+            for (final (index, line) in sale.items.indexed)
+              {
+                'number': (index + 1).toString(),
+                'name': arabic && line.product.nameAr.isNotEmpty
+                    ? line.product.nameAr : line.product.name,
+                'quantity': line.quantity.toStringAsFixed(2),
+                'unit_price': amount(line.unitPriceExcludingTax),
+                'tax': amount(line.tax),
+                'amount': amount(line.total),
+                'note': line.itemNote,
+                'modifiers': [
+                  for (final modifier in line.modifiers)
+                    if (arabicSimple)
+                      {
+                        'name': '${modifier.quantity} × ${modifier.name}',
+                        'amount': amount((
+                          modifier.unitPrice *
+                          (modifier.priceIncludesTax ? 1 : 1 + line.product.taxPercent / 100) *
+                          modifier.quantity * line.quantity
+                        ).round()),
+                      }
+                    else
+                      '${modifier.quantity} × ${modifier.name}',
+                ],
+              },
+          ],
+          'totals': {
+            ...defaults['totals'] as Map<String, dynamic>,
+            'subtotal': amount(sale.total - sale.tax + sale.discount),
+            'discount': sale.discount == 0 ? null : amount(sale.discount),
+            'vat': amount(sale.tax),
+            'total': amount(sale.total),
+          },
+          'payment': {
+            if (arabicSimple) 'total': amount(sale.total),
+            'tenders': [
+              for (final payment in payments)
+                {'label': payment.method, 'amount': amount(payment.amount)},
+            ],
+            'change': paid > sale.total ? amount(paid - sale.total) : null,
+            'due': paid < sale.total ? amount(sale.total - paid) : null,
+          },
+          if (!arabicSimple)
+            'summary': {'item_count': 'Item Count: ${sale.items.length}'},
+        };
+      default:
+        return null;
+    }
+    try {
+      return await ConnectorReceiptLayout.provisional({...spec, 'values': values})
+          .pdf((asset) async {
+            final bytes = bundle.assets[asset['id']];
+            if (bytes == null || bytes.length != asset['size_bytes'] ||
+                sha256.convert(bytes).toString() != asset['sha256']) return null;
+            return bytes;
+          });
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<ErpInvoicePdf> _receiptPdfForRoute(
@@ -743,12 +898,26 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
               );
               final revision =
                   (manifest['layout'] as Map?)?['revision']?.toString() ?? '';
+              final provisional = manifest['provisional_render'];
+              final provisionalAssets = layout.offlineSupported &&
+                      provisional is Map &&
+                      provisional['contract'] == 'connector-provisional-layout' &&
+                      provisional['contract_version'] == 1
+                  ? _descriptorList(provisional['assets'])
+                  : const <Map<String, dynamic>>[];
+              bool matchesAsset(Map<String, dynamic> asset, Uint8List? bytes) =>
+                  bytes != null &&
+                  asset['size_bytes'] == bytes.length &&
+                  asset['sha256'] == sha256.convert(bytes).toString();
               if (cached != null &&
                   revision.isNotEmpty &&
                   cached.revision == revision &&
-                  _descriptorList(
-                    manifest['assets'],
-                  ).every((asset) => cached.assets.containsKey(asset['id']))) {
+                  (cached.manifest['provisional_render'] == null) ==
+                      (provisional == null) &&
+                  provisionalAssets.every((asset) =>
+                      matchesAsset(asset, cached.assets[asset['id']])) &&
+                  _descriptorList(manifest['assets']).every((asset) =>
+                      cached.assets.containsKey(asset['id']))) {
                 return MapEntry(layout, cached);
               }
               final descriptors = <Map<String, dynamic>>[
@@ -774,6 +943,29 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
                 for (final entry in entries)
                   if (entry != null) entry.key: entry.value,
               };
+              final verified = await Future.wait(provisionalAssets.map((asset) async {
+                final id = asset['id'];
+                final url = asset['url'];
+                if (id is! String || url is! String) return null;
+                final cachedBytes = cached?.assets[id];
+                if (matchesAsset(asset, cachedBytes)) return MapEntry(id, cachedBytes!);
+                try {
+                  final bytes = await api.offlineInvoiceLayoutAsset(
+                    token, layout.id, url,
+                  );
+                  return matchesAsset(asset, bytes) ? MapEntry(id, bytes) : null;
+                } catch (_) {
+                  return null;
+                }
+              }));
+              if (provisionalAssets.indexed.any(
+                (entry) => entry.$2['required'] == true && verified[entry.$1] == null,
+              )) {
+                if (cached != null) return MapEntry(layout, cached);
+                manifest.remove('provisional_render');
+              } else {
+                assets.addEntries(verified.whereType<MapEntry<String, Uint8List>>());
+              }
               return MapEntry(
                 layout,
                 OfflineInvoiceLayoutBundle(manifest: manifest, assets: assets),

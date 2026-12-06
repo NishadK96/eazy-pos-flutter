@@ -816,7 +816,7 @@ class PrinterDocumentService {
     final header = _map(manifest['header']);
     final footer = _map(manifest['footer']);
     final provisional = _map(manifest['provisional_document']);
-    final rendererProfile = '${manifest['renderer_profile'] ?? ''}';
+    final rendererProfile = bundle.rendererProfile;
     final premium = rendererProfile.startsWith('premium_');
     final premiumMinimal = rendererProfile == 'premium_minimal';
     final premiumCompact = rendererProfile == 'premium_compact';
