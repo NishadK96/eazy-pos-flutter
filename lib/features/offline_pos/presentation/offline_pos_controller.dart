@@ -41,6 +41,12 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     final firstBootstrap = _map(response['bootstrap']);
     final contextJson = _map(response['context'] ?? firstBootstrap['context']);
     final context = OfflinePosContext.fromJson(contextJson);
+    if (!context.active) {
+      throw const ApiException(
+        'ERP did not authorize offline sales for this device. '
+        'Ask your ERP administrator to check offline POS access.',
+      );
+    }
     var page = firstBootstrap.isNotEmpty ? firstBootstrap : response;
     final productJson = <Map<String, dynamic>>[];
     final customerJson = <Map<String, dynamic>>[];
