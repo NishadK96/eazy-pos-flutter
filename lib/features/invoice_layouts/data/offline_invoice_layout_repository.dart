@@ -11,6 +11,23 @@ class OfflineInvoiceLayoutRepository {
   static const _selectionPrefix = 'offline_invoice_layout_v2_selection_';
   static const _catalogPrefix = 'offline_invoice_layout_v2_catalog_';
 
+  String? _lastEncodedBundle;
+  OfflineInvoiceLayoutBundle? _lastDecodedBundle;
+
+  Future<String?> selectedProvisionalLayout(String locationId) async =>
+      (await SharedPreferences.getInstance())
+          .getString('offline_provisional_layout_v1_$locationId');
+
+  Future<void> selectProvisionalLayout(String locationId, String? layoutId) async {
+    final preferences = await SharedPreferences.getInstance();
+    final key = 'offline_provisional_layout_v1_$locationId';
+    if (layoutId == null) {
+      await preferences.remove(key);
+    } else {
+      await preferences.setString(key, layoutId);
+    }
+  }
+
   Future<Uint8List?> loadIssuedAsset(String hash) async {
     final encoded = (await SharedPreferences.getInstance())
         .getString('issued_receipt_asset_v1_$hash');
@@ -173,15 +190,18 @@ class OfflineInvoiceLayoutRepository {
 
   OfflineInvoiceLayoutBundle? _decode(String? text) {
     if (text == null) return null;
+    if (identical(text, _lastEncodedBundle)) return _lastDecodedBundle;
     try {
       final payload = Map<String, dynamic>.from(jsonDecode(text) as Map);
       final assets = Map<String, dynamic>.from(
         payload['assets'] as Map? ?? const {},
       ).map((key, value) => MapEntry(key, base64Decode(value.toString())));
-      return OfflineInvoiceLayoutBundle(
+      _lastDecodedBundle = OfflineInvoiceLayoutBundle(
         manifest: Map<String, dynamic>.from(payload['manifest'] as Map),
         assets: assets,
       );
+      _lastEncodedBundle = text;
+      return _lastDecodedBundle;
     } catch (_) {
       return null;
     }

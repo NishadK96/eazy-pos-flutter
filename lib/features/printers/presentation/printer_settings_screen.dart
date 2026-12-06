@@ -837,6 +837,10 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
     final selectedTemplate = ref.watch(selectedOfflineInvoiceTemplateProvider);
     final layouts = ref.watch(invoiceLayoutControllerProvider);
     final controller = ref.read(invoiceLayoutControllerProvider.notifier);
+    final locationId = layouts.value?.locationId;
+    final cached = locationId == null
+        ? null
+        : ref.watch(offlineProvisionalLayoutsProvider(locationId)).value;
     final selectedTemplateId = selectedTemplate.asData?.value;
     OfflineTemplatePreset? selectedPreset;
     for (final preset in OfflineTemplateCatalog.presets) {
@@ -931,6 +935,30 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                 ),
               ),
             ),
+            if (_expanded && locationId != null && cached != null && cached.$1.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('offline-erp-$locationId-${cached.$2}'),
+                  isExpanded: true,
+                  initialValue: cached.$1.any((layout) => layout.id == cached.$2)
+                      ? cached.$2 : '',
+                  decoration: const InputDecoration(labelText: 'Offline ERP layout'),
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('Use default offline layout')),
+                    for (final layout in cached.$1)
+                      DropdownMenuItem(
+                        value: layout.id,
+                        child: Text(layout.name, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (id) async {
+                    await ref.read(offlineInvoiceLayoutRepositoryProvider)
+                        .selectProvisionalLayout(locationId, id == '' ? null : id);
+                    if (mounted) ref.invalidate(offlineProvisionalLayoutsProvider(locationId));
+                  },
+                ),
+              ),
             if (_expanded) ...[
               const SizedBox(height: 12),
               Row(

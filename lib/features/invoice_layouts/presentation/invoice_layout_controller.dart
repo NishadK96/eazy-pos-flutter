@@ -38,6 +38,31 @@ final selectedOfflineInvoiceTemplateProvider = FutureProvider<String>((ref) {
       .selectedOfflineTemplateId();
 });
 
+final offlineProvisionalLayoutsProvider = FutureProvider.family<
+    (List<ErpInvoiceLayout>, String?), String>((ref, locationId) async {
+  final catalog = ref.watch(invoiceLayoutControllerProvider).value;
+  final repository = ref.watch(offlineInvoiceLayoutRepositoryProvider);
+  final scoped = catalog?.locationId == locationId && catalog?.documentType == 'pos'
+      ? catalog
+      : await repository.loadCatalog(locationId, 'pos');
+  final layouts = <ErpInvoiceLayout>[];
+  for (final layout in scoped?.layouts ?? const <ErpInvoiceLayout>[]) {
+    final bundle = await repository.loadLayout(locationId, 'pos', layout.id);
+    if (_isSupportedProvisional(bundle?.manifest['provisional_render'])) {
+      layouts.add(layout);
+    }
+  }
+  return (layouts, await repository.selectedProvisionalLayout(locationId));
+});
+
+bool _isSupportedProvisional(Object? spec) =>
+    spec is Map<String, dynamic> &&
+    spec['contract'] == 'connector-provisional-layout' &&
+    spec['contract_version'] == 1 &&
+    const {
+      'arabic-compact@1', 'arabic-simple-80mm@1', 'sup-bilingual-aren-80mm@1',
+    }.contains(spec['design_version']);
+
 class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
   String _locationId = '';
   String _documentType = 'pos';
@@ -472,7 +497,10 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         ? 'billing-business'
         : 'billing-retail';
     onPdfReady?.call();
-    final format = sale.serverId == null
+    final width = file.paperWidthMm;
+    final format = width != null
+        ? PrinterDocumentService.formatForPaperMetadata('thermal_${width}mm', width)
+        : sale.serverId == null
         ? OfflineArabicReceipt.pageFormat
         : PrinterDocumentService.formatFor(
             settings.paperSizes[profile] ?? '80mm',
@@ -529,16 +557,27 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     }
     final locationId = sale.locationId.isEmpty ? _locationId : sale.locationId;
     const documentType = 'pos';
+    final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
+    final preferredId = await repository.selectedProvisionalLayout(locationId);
+    final preferred = preferredId == null
+        ? null
+        : await repository.loadLayout(locationId, documentType, preferredId);
     final offlineLayout =
-        await ref
-            .read(offlineInvoiceLayoutRepositoryProvider)
-            .load(locationId, documentType) ??
+        (_isSupportedProvisional(preferred?.manifest['provisional_render'])
+            ? preferred : null) ??
+        await repository.load(locationId, documentType) ??
         OfflineTemplateCatalog.bundle(locationId, documentType);
     final provisional = await _renderProvisional(
       sale, offlineLayout, arabic: arabic,
     );
     if (provisional != null) {
-      return ErpInvoicePdf(bytes: provisional, fileName: 'Receipt ${sale.invoiceNo}.pdf');
+      final spec = offlineLayout.manifest['provisional_render'] as Map;
+      final width = (spec['paper'] as Map?)?['paper_width_mm'];
+      return ErpInvoicePdf(
+        bytes: provisional,
+        fileName: 'Receipt ${sale.invoiceNo}.pdf',
+        paperWidthMm: width is num ? width.toInt() : null,
+      );
     }
     final store = ref.read(appStoreProvider);
     final manifest = offlineLayout.manifest;
@@ -587,6 +626,8 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       fileName: 'Invoice ${sale.invoiceNo}.pdf',
     );
   }
+
+  final _verifiedProvisionalHashes = Expando<String>();
 
   Future<Uint8List?> _renderProvisional(
     Sale sale, OfflineInvoiceLayoutBundle bundle, {required bool arabic}
@@ -725,8 +766,11 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       return await ConnectorReceiptLayout.provisional({...spec, 'values': values})
           .pdf((asset) async {
             final bytes = bundle.assets[asset['id']];
-            if (bytes == null || bytes.length != asset['size_bytes'] ||
-                sha256.convert(bytes).toString() != asset['sha256']) return null;
+            if (bytes == null || bytes.length != asset['size_bytes']) return null;
+            final hash = _verifiedProvisionalHashes[bytes] ??
+                sha256.convert(bytes).toString();
+            if (hash != asset['sha256']) return null;
+            _verifiedProvisionalHashes[bytes] = hash;
             return bytes;
           });
     } catch (_) {
