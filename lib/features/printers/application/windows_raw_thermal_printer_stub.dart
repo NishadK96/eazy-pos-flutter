@@ -11,5 +11,6 @@ class WindowsRawThermalPrinter {
     Uint8List pdf, {
     required PdfPageFormat format,
     required String name,
+    void Function(String)? onTiming,
   }) async => false;
 }

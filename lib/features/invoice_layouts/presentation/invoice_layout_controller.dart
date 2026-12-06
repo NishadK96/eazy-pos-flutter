@@ -109,23 +109,27 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
   );
 
   Future<String> selectedOfflineTemplateId() async {
-    final bundle = await ref
-        .read(offlineInvoiceLayoutRepositoryProvider)
-        .load(_locationId, _documentType);
+    final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
+    final selected = _documentType == 'pos'
+        ? await repository.selectedProvisionalLayout(_locationId)
+        : null;
+    if (selected != null) return selected;
+    final bundle = await repository.load(_locationId, _documentType);
     return (bundle?.manifest['layout'] as Map?)?['id']?.toString() ??
         OfflineTemplateCatalog.presets.first.id;
   }
 
   Future<void> selectOfflineTemplate(String presetId) async {
-    await ref
-        .read(offlineInvoiceLayoutRepositoryProvider)
-        .save(
-          OfflineTemplateCatalog.bundle(
-            _locationId,
-            _documentType,
-            presetId: presetId,
-          ),
-        );
+    final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
+    final locationId = _locationId;
+    if (_documentType == 'pos') {
+      await repository.selectProvisionalLayout(locationId, presetId);
+      ref.invalidate(offlineProvisionalLayoutsProvider(locationId));
+    } else {
+      await repository.save(
+        OfflineTemplateCatalog.bundle(locationId, _documentType, presetId: presetId),
+      );
+    }
     ref.invalidate(selectedOfflineInvoiceTemplateProvider);
   }
 
@@ -512,6 +516,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       printers: printers,
       format: format,
       fitThermalPrintableWidth: true,
+      onTiming: onReceiptTiming,
     );
   }
 
@@ -559,11 +564,13 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     const documentType = 'pos';
     final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
     final preferredId = await repository.selectedProvisionalLayout(locationId);
-    final preferred = preferredId == null
+    final isBundled = OfflineTemplateCatalog.presets.any((preset) => preset.id == preferredId);
+    final preferred = preferredId == null || isBundled
         ? null
         : await repository.loadLayout(locationId, documentType, preferredId);
-    final offlineLayout =
-        (_isSupportedProvisional(preferred?.manifest['provisional_render'])
+    final offlineLayout = isBundled
+        ? OfflineTemplateCatalog.bundle(locationId, documentType, presetId: preferredId!)
+        : (_isSupportedProvisional(preferred?.manifest['provisional_render'])
             ? preferred : null) ??
         await repository.load(locationId, documentType) ??
         OfflineTemplateCatalog.bundle(locationId, documentType);
@@ -624,6 +631,11 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     return ErpInvoicePdf(
       bytes: bytes,
       fileName: 'Invoice ${sale.invoiceNo}.pdf',
+      paperWidthMm: switch ((manifest['page'] as Map?)?['width_mm']) {
+        58 => 58,
+        80 => 80,
+        _ => null,
+      },
     );
   }
 

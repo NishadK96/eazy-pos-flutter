@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../shared/models/entities.dart';
 import '../domain/offline_pos_entities.dart';
+import 'windows_sale_queue_stub.dart'
+    if (dart.library.io) 'windows_sale_queue_io.dart';
 
 class OfflinePosStorage {
   static const _contextKey = 'offline_pos_context_v1';
@@ -15,7 +17,7 @@ class OfflinePosStorage {
     final preferences = await SharedPreferences.getInstance();
     return compute(_decodeState, (
       context: preferences.getString(_contextKey),
-      queue: preferences.getString(_queueKey),
+      queue: await readWindowsSaleQueue() ?? preferences.getString(_queueKey),
       catalog: preferences.getString(_catalogKey),
     ));
   }
@@ -51,9 +53,10 @@ class OfflinePosStorage {
   }
 
   Future<void> saveQueue(List<OfflineSaleRecord> queue) async {
+    final payload = jsonEncode(queue.map((item) => item.toJson()).toList());
+    if (await writeWindowsSaleQueue(payload)) return;
     final saved = await (await SharedPreferences.getInstance()).setString(
-      _queueKey,
-      jsonEncode(queue.map((item) => item.toJson()).toList()),
+      _queueKey, payload,
     );
     if (!saved) throw StateError('Unable to save the offline sale queue.');
   }
@@ -64,10 +67,7 @@ class OfflinePosStorage {
     if (context != null) {
       await preferences.setString(_contextKey, jsonEncode(context.toJson()));
     }
-    await preferences.setString(
-      _queueKey,
-      jsonEncode(state.queue.map((item) => item.toJson()).toList()),
-    );
+    await saveQueue(state.queue);
     await preferences.setString(
       _catalogKey,
       await compute(_encodeCatalog, state.catalog),

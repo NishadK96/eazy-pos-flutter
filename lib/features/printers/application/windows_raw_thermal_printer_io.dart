@@ -27,6 +27,7 @@ class WindowsRawThermalPrinter {
     Uint8List pdf, {
     required PdfPageFormat format,
     required String name,
+    void Function(String)? onTiming,
   }) async {
     if (!supported) return false;
 
@@ -43,15 +44,14 @@ class WindowsRawThermalPrinter {
         order: img.ChannelOrder.rgba,
       );
       final cropped = AndroidBluetoothPrinter.trimTrailingWhitespace(decoded);
-      final bitmap = AndroidBluetoothPrinter.strengthenThermalBitmap(
-        AndroidBluetoothPrinter.fitToThermalCanvas(cropped, width),
-      );
-      output.add(AndroidBluetoothPrinter.rasterCommands(bitmap));
+      final bitmap = AndroidBluetoothPrinter.fitToThermalCanvas(cropped, width);
+      output.add(AndroidBluetoothPrinter.rasterCommands(bitmap, threshold: 0.76));
       pages++;
     }
     if (pages == 0) throw StateError('The receipt has no printable pages.');
     output.add([0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00]);
 
+    onTiming?.call('thermal raster ready');
     final printerName = printer.url;
     final bytes = output.takeBytes();
     await Isolate.run(() => _writeRaw(printerName, name, bytes));

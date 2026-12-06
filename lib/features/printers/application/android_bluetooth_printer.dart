@@ -238,7 +238,7 @@ class AndroidBluetoothPrinter {
   }
 
   /// GS v 0 raster blocks, capped so portable printers need little buffer.
-  static Uint8List rasterCommands(img.Image bitmap) {
+  static Uint8List rasterCommands(img.Image bitmap, {double threshold = 0.66}) {
     final bytesPerRow = (bitmap.width + 7) ~/ 8;
     final output = BytesBuilder(copy: false);
     for (var top = 0; top < bitmap.height; top += 128) {
@@ -258,7 +258,7 @@ class AndroidBluetoothPrinter {
         for (var x = 0; x < bitmap.width; x++) {
           final pixel = bitmap.getPixel(x, top + y);
           final dark =
-              pixel.aNormalized >= 0.5 && pixel.luminanceNormalized < 0.66;
+              pixel.aNormalized >= 0.5 && pixel.luminanceNormalized < threshold;
           if (dark) pixels[y * bytesPerRow + (x >> 3)] |= 0x80 >> (x & 7);
         }
       }

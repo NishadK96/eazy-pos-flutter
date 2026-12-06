@@ -1018,6 +1018,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           .printSale(
             sale: order,
             onPdfReady: () => record('receipt rendered; submitting to printer'),
+            onReceiptTiming: record,
             businessName: store.business?.name ?? 'Eazy POS',
             settings: printers.settings,
             printers: printers.selectedPrinters,

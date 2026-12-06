@@ -955,7 +955,10 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                   onChanged: (id) async {
                     await ref.read(offlineInvoiceLayoutRepositoryProvider)
                         .selectProvisionalLayout(locationId, id == '' ? null : id);
-                    if (mounted) ref.invalidate(offlineProvisionalLayoutsProvider(locationId));
+                    if (mounted) {
+                      ref.invalidate(offlineProvisionalLayoutsProvider(locationId));
+                      ref.invalidate(selectedOfflineInvoiceTemplateProvider);
+                    }
                   },
                 ),
               ),

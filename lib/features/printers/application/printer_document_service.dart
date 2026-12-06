@@ -91,6 +91,7 @@ class PrinterDocumentService {
                     bytes,
                     format: format,
                     name: name,
+                    onTiming: onTiming,
                   )
                 : await Printing.directPrintPdf(
                     printer: destination,
