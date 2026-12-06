@@ -557,6 +557,40 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
               error.statusCode == 429 ||
               (error.statusCode ?? 0) >= 500));
 
+  // Probe before the payment request so a timeout cannot leave a new sale
+  // with an uncertain server outcome.
+  final _erpUnreachable = Stopwatch();
+
+  Future<bool> _shouldQueuePaidOrder(String locationId, String registerId) async {
+    if (_savedTransactionId != null) return false;
+    if (_offlineSession) return true;
+    final context = ref.read(offlinePosControllerProvider).value?.context;
+    if (context == null ||
+        !context.active ||
+        context.locationId != locationId ||
+        context.cashRegisterId != registerId) {
+      return false;
+    }
+    final token = ref.read(authControllerProvider).asData?.value;
+    if (token == null || token.isEmpty) return false;
+    if (_erpUnreachable.isRunning &&
+        _erpUnreachable.elapsed < const Duration(seconds: 10)) {
+      return true;
+    }
+    try {
+      await ref.read(apiProvider).loggedInUser(token)
+          .timeout(const Duration(seconds: 1));
+      _erpUnreachable.stop();
+      return false;
+    } catch (error) {
+      if (error is! TimeoutException && error is! http.ClientException) {
+        return false;
+      }
+      _erpUnreachable..reset()..start();
+      return true;
+    }
+  }
+
   Future<Sale> _queueOfflineOrder(
     String status, {
     String paymentMethod = 'due',
@@ -1112,7 +1146,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     recordTiming('payment selected');
     setState(() => _sending = true);
     try {
-      if (_offlineSession && _savedTransactionId == null) {
+      final queueLocally = await _shouldQueuePaidOrder(locationId, register.id);
+      if (!mounted) return;
+      if (queueLocally) {
+        recordTiming('checkout path=offline');
         final sale = await _queueOfflineOrder(
           'final',
           paymentMethod: method.code,
