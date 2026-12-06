@@ -259,7 +259,10 @@ class PrinterSettingsScreen extends ConsumerWidget {
                       const SizedBox(height: 14),
                       _DocumentSettings(
                         settings: settings,
-                        onChanged: controller.update,
+                        onChanged: (updated) async {
+                          await controller.update(updated);
+                          if (context.mounted) await layoutController.selectBillingFallback();
+                        },
                         billingFallback: true,
                       ),
                     ] else if (settings.section == PrinterSection.kitchen)

@@ -119,6 +119,17 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         OfflineTemplateCatalog.presets.first.id;
   }
 
+  static const billingFallbackSelection = 'billing-fallback';
+
+  Future<void> selectBillingFallback() async {
+    final locationId = _locationId;
+    if (locationId.isEmpty || _documentType != 'pos') return;
+    await ref.read(offlineInvoiceLayoutRepositoryProvider)
+        .selectProvisionalLayout(locationId, billingFallbackSelection);
+    ref.invalidate(selectedOfflineInvoiceTemplateProvider);
+    ref.invalidate(offlineProvisionalLayoutsProvider(locationId));
+  }
+
   Future<void> selectOfflineTemplate(String presetId) async {
     final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
     final locationId = _locationId;
@@ -496,6 +507,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       businessName: businessName,
       settings: settings,
       arabic: arabic,
+      onReceiptTiming: onReceiptTiming,
     );
     final profile = sale.customer.isBusiness
         ? 'billing-business'
@@ -503,7 +515,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     onPdfReady?.call();
     final width = file.paperWidthMm;
     final format = width != null
-        ? PrinterDocumentService.formatForPaperMetadata('thermal_${width}mm', width)
+        ? PrinterDocumentService.formatForPaperMetadata(
+            width == 210 ? 'a4' : 'thermal_${width}mm', width,
+          )
         : sale.serverId == null
         ? OfflineArabicReceipt.pageFormat
         : PrinterDocumentService.formatFor(
@@ -555,6 +569,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     required String businessName,
     required PrinterSettings settings,
     bool arabic = false,
+    void Function(String)? onReceiptTiming,
   }) async {
     if (sale.serverId != null) {
       final saleId = sale.serverId!;
@@ -564,6 +579,20 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     const documentType = 'pos';
     final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
     final preferredId = await repository.selectedProvisionalLayout(locationId);
+    final profile = sale.customer.isBusiness ? 'billing-business' : 'billing-retail';
+    if (preferredId == billingFallbackSelection &&
+        settings.templateFor(profile) != PrinterTemplate.erp) {
+      final size = settings.paperSizes[profile] ?? '80mm';
+      onReceiptTiming?.call('offline template=${settings.templateFor(profile)} paper=$size');
+      return ErpInvoicePdf(
+        bytes: await PrinterDocumentService.receipt(
+          sale, businessName, settings, PrinterDocumentService.formatFor(size),
+          arabic: arabic,
+        ),
+        fileName: 'Receipt ${sale.invoiceNo}.pdf',
+        paperWidthMm: switch (size) {'58mm' => 58, '80mm' => 80, _ => 210},
+      );
+    }
     final isBundled = OfflineTemplateCatalog.presets.any((preset) => preset.id == preferredId);
     final preferred = preferredId == null || isBundled
         ? null
@@ -576,6 +605,10 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         OfflineTemplateCatalog.bundle(locationId, documentType);
     final provisional = await _renderProvisional(
       sale, offlineLayout, arabic: arabic,
+    );
+    final layoutId = (offlineLayout.manifest['layout'] as Map?)?['id'];
+    onReceiptTiming?.call(
+      'offline layout=${layoutId ?? 'default'} renderer=${provisional != null ? 'structured' : offlineLayout.rendererProfile}',
     );
     if (provisional != null) {
       final spec = offlineLayout.manifest['provisional_render'] as Map;

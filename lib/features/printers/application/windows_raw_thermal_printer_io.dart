@@ -22,14 +22,13 @@ import 'android_bluetooth_printer.dart';
 class WindowsRawThermalPrinter {
   static bool get supported => Platform.isWindows;
 
-  static Future<bool> printPdf(
-    Printer printer,
+  static Future<Uint8List> rasterize(
     Uint8List pdf, {
     required PdfPageFormat format,
-    required String name,
     void Function(String)? onTiming,
   }) async {
-    if (!supported) return false;
+    if (!supported)
+      throw UnsupportedError('Windows thermal printing is unavailable.');
 
     final width = format.width < 70 * PdfPageFormat.mm ? 384 : 576;
     final output = BytesBuilder(copy: false)..add([0x1b, 0x40]);
@@ -45,15 +44,24 @@ class WindowsRawThermalPrinter {
       );
       final cropped = AndroidBluetoothPrinter.trimTrailingWhitespace(decoded);
       final bitmap = AndroidBluetoothPrinter.fitToThermalCanvas(cropped, width);
-      output.add(AndroidBluetoothPrinter.rasterCommands(bitmap, threshold: 0.76));
+      output.add(
+        AndroidBluetoothPrinter.rasterCommands(bitmap, threshold: 0.76),
+      );
       pages++;
     }
     if (pages == 0) throw StateError('The receipt has no printable pages.');
     output.add([0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00]);
 
     onTiming?.call('thermal raster ready');
+    return output.takeBytes();
+  }
+
+  static Future<bool> submit(
+    Printer printer,
+    String name,
+    Uint8List bytes,
+  ) async {
     final printerName = printer.url;
-    final bytes = output.takeBytes();
     await Isolate.run(() => _writeRaw(printerName, name, bytes));
     return true;
   }

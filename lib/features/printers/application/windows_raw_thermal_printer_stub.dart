@@ -6,11 +6,16 @@ import 'package:printing/printing.dart';
 class WindowsRawThermalPrinter {
   static bool get supported => false;
 
-  static Future<bool> printPdf(
-    Printer printer,
+  static Future<Uint8List> rasterize(
     Uint8List pdf, {
     required PdfPageFormat format,
-    required String name,
     void Function(String)? onTiming,
-  }) async => false;
+  }) async =>
+      throw UnsupportedError('Windows thermal printing is unavailable.');
+
+  static Future<bool> submit(
+    Printer printer,
+    String name,
+    Uint8List bytes,
+  ) async => false;
 }

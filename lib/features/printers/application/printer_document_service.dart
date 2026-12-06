@@ -75,6 +75,7 @@ class PrinterDocumentService {
           : null;
       final printableBytes = thermalDocument?.bytes ?? bytes;
       final printableFormat = thermalDocument?.format ?? format;
+      Future<Uint8List>? windowsRaster;
       final results = await Future.wait(
         destinations.map((destination) async {
           try {
@@ -86,12 +87,14 @@ class PrinterDocumentService {
                     onTiming: onTiming,
                   )
                 : useWindowsRawThermal
-                ? await WindowsRawThermalPrinter.printPdf(
+                ? await WindowsRawThermalPrinter.submit(
                     destination,
-                    bytes,
-                    format: format,
-                    name: name,
-                    onTiming: onTiming,
+                    name,
+                    await (windowsRaster ??= WindowsRawThermalPrinter.rasterize(
+                      bytes,
+                      format: format,
+                      onTiming: onTiming,
+                    )),
                   )
                 : await Printing.directPrintPdf(
                     printer: destination,
@@ -611,13 +614,13 @@ class PrinterDocumentService {
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
                     pw.Text(
-                      'DETAILED TAX INVOICE',
+                      sale.serverId == null ? 'PROVISIONAL DETAILED RECEIPT' : 'DETAILED TAX INVOICE',
                       style: pw.TextStyle(
                         fontSize: 18,
                         fontWeight: pw.FontWeight.bold,
                       ),
                     ),
-                    PdfFonts.text('فاتورة ضريبية تفصيلية'),
+                    PdfFonts.text(sale.serverId == null ? 'إيصال مؤقت تفصيلي' : 'فاتورة ضريبية تفصيلية'),
                     pw.SizedBox(height: 6),
                     PdfFonts.text(
                       businessName.toUpperCase(),
@@ -818,6 +821,8 @@ class PrinterDocumentService {
     final footer = _map(manifest['footer']);
     final provisional = _map(manifest['provisional_document']);
     final rendererProfile = bundle.rendererProfile;
+    final compactRows = const {'slim', 'slim2', 'arabic_compact'}.contains(rendererProfile);
+    final originalArabic = rendererProfile == 'ar_receipt_58_original';
     final premium = rendererProfile.startsWith('premium_');
     final premiumMinimal = rendererProfile == 'premium_minimal';
     final premiumCompact = rendererProfile == 'premium_compact';
@@ -1023,6 +1028,13 @@ class PrinterDocumentService {
             _paymentLabel(sale.paymentMethod, arabic),
           ),
           pw.Divider(),
+          if (compactRows)
+            for (final item in sale.items)
+              _line(
+                '${item.quantity} × ${_itemName(item, arabic)}',
+                amount(item.total),
+              )
+          else
           pw.Table(
             columnWidths: const {
               0: pw.FlexColumnWidth(2.7),
@@ -1030,7 +1042,9 @@ class PrinterDocumentService {
               2: pw.FlexColumnWidth(1.8),
               3: pw.FlexColumnWidth(1.8),
             },
-            border: pw.TableBorder.all(
+            border: originalArabic
+                ? const pw.TableBorder(horizontalInside: pw.BorderSide(width: .3))
+                : pw.TableBorder.all(
               width: premium ? .55 : .4,
               color: premium ? accent : PdfColors.black,
             ),
