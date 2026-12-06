@@ -130,15 +130,15 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     ref.invalidate(offlineProvisionalLayoutsProvider(locationId));
   }
 
-  Future<void> selectOfflineTemplate(String presetId) async {
+  Future<void> selectOfflineTemplate(String presetId, {String? locationId}) async {
     final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
-    final locationId = _locationId;
-    if (_documentType == 'pos') {
-      await repository.selectProvisionalLayout(locationId, presetId);
-      ref.invalidate(offlineProvisionalLayoutsProvider(locationId));
+    final target = locationId ?? _locationId;
+    if (locationId != null || _documentType == 'pos') {
+      await repository.selectProvisionalLayout(target, presetId);
+      ref.invalidate(offlineProvisionalLayoutsProvider(target));
     } else {
       await repository.save(
-        OfflineTemplateCatalog.bundle(locationId, _documentType, presetId: presetId),
+        OfflineTemplateCatalog.bundle(target, _documentType, presetId: presetId),
       );
     }
     ref.invalidate(selectedOfflineInvoiceTemplateProvider);
@@ -579,6 +579,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     const documentType = 'pos';
     final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
     final preferredId = await repository.selectedProvisionalLayout(locationId);
+    onReceiptTiming?.call(
+      'offline location=$locationId requested_layout=${preferredId ?? 'default'}',
+    );
     final profile = sale.customer.isBusiness ? 'billing-business' : 'billing-retail';
     if (preferredId == billingFallbackSelection &&
         settings.templateFor(profile) != PrinterTemplate.erp) {
@@ -597,6 +600,11 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     final preferred = preferredId == null || isBundled
         ? null
         : await repository.loadLayout(locationId, documentType, preferredId);
+    if (preferredId != null && !isBundled &&
+        preferredId != billingFallbackSelection &&
+        !_isSupportedProvisional(preferred?.manifest['provisional_render'])) {
+      onReceiptTiming?.call('offline layout unavailable; using fallback');
+    }
     final offlineLayout = isBundled
         ? OfflineTemplateCatalog.bundle(locationId, documentType, presetId: preferredId!)
         : (_isSupportedProvisional(preferred?.manifest['provisional_render'])

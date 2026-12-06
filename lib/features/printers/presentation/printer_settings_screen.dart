@@ -12,6 +12,7 @@ import '../../invoice_layouts/domain/invoice_layout_entities.dart';
 import '../../invoice_layouts/application/offline_template_catalog.dart';
 import '../../invoice_layouts/presentation/invoice_layout_controller.dart';
 import '../../kitchen/presentation/kitchen_settings_panel.dart';
+import '../../offline_pos/presentation/offline_pos_controller.dart';
 import '../../store/app_store.dart';
 import '../application/printer_controller.dart';
 import '../application/printer_document_service.dart';
@@ -840,11 +841,20 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
     final selectedTemplate = ref.watch(selectedOfflineInvoiceTemplateProvider);
     final layouts = ref.watch(invoiceLayoutControllerProvider);
     final controller = ref.read(invoiceLayoutControllerProvider.notifier);
-    final locationId = layouts.value?.locationId;
+    final offlineContext = ref.watch(offlinePosControllerProvider).value?.context;
+    final locationId = offlineContext?.active == true
+        ? offlineContext?.locationId
+        : layouts.value?.locationId;
+    final locations = ref.watch(appStoreProvider.select((store) => store.locations));
+    final branchName = locations.where((location) => location.id == locationId)
+        .firstOrNull?.name ?? locationId;
     final cached = locationId == null
         ? null
         : ref.watch(offlineProvisionalLayoutsProvider(locationId)).value;
-    final selectedTemplateId = selectedTemplate.asData?.value;
+    final selectedTemplateId = cached == null
+        ? selectedTemplate.asData?.value
+        : cached.$2 ?? (locationId == layouts.value?.locationId
+            ? selectedTemplate.asData?.value : null);
     OfflineTemplatePreset? selectedPreset;
     for (final preset in OfflineTemplateCatalog.presets) {
       if (preset.id == selectedTemplateId) {
@@ -946,7 +956,10 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                   isExpanded: true,
                   initialValue: cached.$1.any((layout) => layout.id == cached.$2)
                       ? cached.$2 : '',
-                  decoration: const InputDecoration(labelText: 'Offline ERP layout'),
+                  decoration: InputDecoration(
+                    labelText: 'Offline ERP layout',
+                    helperText: branchName,
+                  ),
                   items: [
                     const DropdownMenuItem(value: '', child: Text('Use default offline layout')),
                     for (final layout in cached.$1)
@@ -1040,6 +1053,7 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                                 try {
                                   await controller.selectOfflineTemplate(
                                     design.id,
+                                    locationId: locationId,
                                   );
                                   if (context.mounted) {
                                     PrinterSettingsScreen._message(
