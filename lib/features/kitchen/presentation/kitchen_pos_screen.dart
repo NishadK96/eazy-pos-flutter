@@ -972,6 +972,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _printSavedOrderBill(Sale order) async {
+    final stopwatch = Stopwatch()..start();
+    final timing = <String>[];
+    void record(String stage) => timing.add('${stopwatch.elapsedMilliseconds}ms $stage');
+    if (order.serverId == null) record('provisional print started');
     try {
       final store = ref.read(appStoreProvider);
       final printers = ref.read(printerControllerProvider);
@@ -979,6 +983,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           .read(invoiceLayoutControllerProvider.notifier)
           .printSale(
             sale: order,
+            onPdfReady: () => record('receipt rendered; submitting to printer'),
             businessName: store.business?.name ?? 'Eazy POS',
             settings: printers.settings,
             printers: printers.selectedPrinters,
@@ -986,16 +991,18 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
                 Localizations.localeOf(context).languageCode.toLowerCase() ==
                 'ar',
           );
-      if (!printed) {
-        throw StateError('The billing printer did not accept the receipt.');
-      }
-      if (mounted) {
-        _show(order.serverId == null
-            ? 'Provisional receipt sent to the billing printer.'
-            : 'Bill sent to the selected billing printer.');
-      }
+      if (!printed) throw StateError('The billing printer did not accept the receipt.');
+      record('printer accepted receipt');
+      if (mounted) _show('Bill sent to the selected billing printer.');
     } catch (error) {
+      record('printing failed');
       if (mounted) _show('Unable to print this bill: $error');
+    } finally {
+      if (order.serverId == null && checkoutTimingEnabled) {
+        writeCheckoutTiming(
+          '${DateTime.now().toUtc().toIso8601String()} | ${timing.join(' | ')}',
+        );
+      }
     }
   }
 
@@ -1113,8 +1120,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           resetOrder: false,
         );
         if (!mounted) return;
-        if (printCustomerBill) await _printSavedOrderBill(sale);
-        if (!mounted) return;
+        recordTiming('sale saved offline');
+        if (printCustomerBill) unawaited(_printSavedOrderBill(sale));
         _resetOrder();
         return;
       }
@@ -1271,8 +1278,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             resetOrder: false,
           );
           if (!mounted) return;
-          if (printCustomerBill) await _printSavedOrderBill(sale);
-          if (!mounted) return;
+          recordTiming('sale saved offline');
+          if (printCustomerBill) unawaited(_printSavedOrderBill(sale));
           _resetOrder();
         } catch (queueError) {
           if (mounted) {
