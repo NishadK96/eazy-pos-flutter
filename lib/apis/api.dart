@@ -20,6 +20,8 @@ import '../features/backend/domain/backend_repository.dart'
         QuotationAdvanceDraft,
         QuotationAdvanceMethod;
 import 'http_client_factory.dart';
+import 'checkout_capture_stub.dart'
+    if (dart.library.io) 'checkout_capture_io.dart';
 
 enum LoginFailure { invalidCredentials, network, server }
 
@@ -3459,20 +3461,17 @@ class Api {
     required Map<String, dynamic> sell,
     bool requestKitchenReceipt = false,
   }) async {
+    final uri = Uri.parse(ApiEndPoints.salesUrl);
+    final headers = {
+      ..._authorizedHeaders(accessToken),
+      'Content-Type': 'application/json',
+      if (requestKitchenReceipt) ..._receiptCheckoutHeaders,
+    };
+    final capture = startCheckoutCapture(uri, headers, sell);
     late final http.Response response;
     try {
       response = await _client
-          .post(
-            Uri.parse(ApiEndPoints.salesUrl),
-            headers: {
-              ..._authorizedHeaders(accessToken),
-              'Content-Type': 'application/json',
-              if (requestKitchenReceipt) ..._receiptCheckoutHeaders,
-            },
-            body: jsonEncode({
-              'sells': [sell],
-            }),
-          )
+          .post(uri, headers: headers, body: jsonEncode({'sells': [sell]}))
           .timeout(const Duration(seconds: 30));
     } on TimeoutException catch (error, stackTrace) {
       _client.resetTransport();
@@ -3492,6 +3491,7 @@ class Api {
         stackTrace,
       );
     }
+    capture?.finish(response.statusCode, null);
     final decoded = _decodeAny(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ApiException(
@@ -3527,6 +3527,7 @@ class Api {
       throw ApiException(_apiMessage(result, 'Unable to create sale.'));
     }
     captureReceipt(result);
+    capture?.finish(response.statusCode, result['transaction_id'] ?? result['id']);
     if (wrappedReceipt != null) result['receipt'] = wrappedReceipt;
     return result;
   }
