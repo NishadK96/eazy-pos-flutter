@@ -2,7 +2,14 @@
 
 #include <optional>
 
+#include <flutter/standard_method_codec.h>
+
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+constexpr UINT_PTR kResumeRedrawTimer = 1;
+constexpr UINT kResumeRedrawDelayMs = 250;
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,6 +32,24 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  fullscreen_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "com.eazy.pos/fullscreen",
+          &flutter::StandardMethodCodec::GetInstance());
+  fullscreen_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() == "toggleFullscreen") {
+          SetFullscreen(!is_fullscreen_);
+          result->Success(flutter::EncodableValue(is_fullscreen_));
+        } else if (call.method_name() == "isFullscreen") {
+          result->Success(flutter::EncodableValue(is_fullscreen_));
+        } else {
+          result->NotImplemented();
+        }
+      });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -40,6 +65,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (GetHandle()) {
+    KillTimer(GetHandle(), kResumeRedrawTimer);
+  }
+  fullscreen_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -47,10 +76,67 @@ void FlutterWindow::OnDestroy() {
   Win32Window::OnDestroy();
 }
 
+void FlutterWindow::SetFullscreen(bool fullscreen) {
+  if (fullscreen == is_fullscreen_) {
+    return;
+  }
+
+  HWND window = GetHandle();
+  if (window == nullptr) {
+    return;
+  }
+
+  if (fullscreen) {
+    windowed_style_ = GetWindowLong(window, GWL_STYLE);
+    windowed_placement_.length = sizeof(WINDOWPLACEMENT);
+    GetWindowPlacement(window, &windowed_placement_);
+    MONITORINFO monitor_info = {sizeof(MONITORINFO)};
+    GetMonitorInfo(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+                   &monitor_info);
+    SetWindowLong(window, GWL_STYLE,
+                  windowed_style_ & ~static_cast<DWORD>(WS_OVERLAPPEDWINDOW));
+    SetWindowPos(window, HWND_TOP, monitor_info.rcMonitor.left,
+                 monitor_info.rcMonitor.top,
+                 monitor_info.rcMonitor.right - monitor_info.rcMonitor.left,
+                 monitor_info.rcMonitor.bottom - monitor_info.rcMonitor.top,
+                 SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+  } else {
+    SetWindowLong(window, GWL_STYLE, windowed_style_);
+    SetWindowPlacement(window, &windowed_placement_);
+    SetWindowPos(window, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER |
+                     SWP_FRAMECHANGED);
+  }
+
+  is_fullscreen_ = fullscreen;
+  if (fullscreen_channel_) {
+    fullscreen_channel_->InvokeMethod(
+        "fullscreenChanged",
+        std::make_unique<flutter::EncodableValue>(is_fullscreen_));
+  }
+}
+
 LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_POWERBROADCAST &&
+      (wparam == PBT_APMRESUMEAUTOMATIC || wparam == PBT_APMRESUMESUSPEND)) {
+    // Coalesce the resume notifications and give the display time to wake
+    // before asking Flutter to paint the existing view again.
+    if (!SetTimer(hwnd, kResumeRedrawTimer, kResumeRedrawDelayMs, nullptr) &&
+        flutter_controller_ && !IsIconic(hwnd)) {
+      flutter_controller_->ForceRedraw();
+    }
+  }
+  if (message == WM_TIMER && wparam == kResumeRedrawTimer) {
+    KillTimer(hwnd, kResumeRedrawTimer);
+    if (flutter_controller_ && !IsIconic(hwnd)) {
+      flutter_controller_->ForceRedraw();
+    }
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -62,6 +148,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_KEYDOWN:
+      if (wparam == VK_ESCAPE && is_fullscreen_) {
+        SetFullscreen(false);
+        return 0;
+      }
+      break;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
