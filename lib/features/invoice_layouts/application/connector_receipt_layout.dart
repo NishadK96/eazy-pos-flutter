@@ -583,8 +583,14 @@ class ConnectorReceiptLayout {
     try {
       painter.layout(minWidth: width, maxWidth: width);
       if (painter.height <= 0) return pw.SizedBox();
+      final useDirectPixels =
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          _spec['contract'] == 'connector-provisional-layout';
+      // Match the SUNMI print raster density and avoid resizing text twice.
+      final scale = useDirectPixels ? 203 / PdfPageFormat.inch : 3.0;
       final recorder = ui.PictureRecorder();
-      final canvas = Canvas(recorder)..scale(3);
+      final canvas = Canvas(recorder)..scale(scale);
       painter.paint(canvas, Offset.zero);
       final boxes = painter.inlinePlaceholderBoxes ?? [];
       for (var i = 0; i < boxes.length; i++) {
@@ -599,16 +605,12 @@ class ConnectorReceiptLayout {
       final picture = recorder.endRecording();
       try {
         final image = await picture.toImage(
-          (width * 3).ceil(),
-          (painter.height * 3).ceil(),
+          (width * scale).ceil(),
+          (painter.height * scale).ceil(),
         );
         try {
-          final useRaw =
-              !kIsWeb &&
-              defaultTargetPlatform == TargetPlatform.android &&
-              _spec['contract'] == 'connector-provisional-layout';
           final data = (await image.toByteData(
-            format: useRaw
+            format: useDirectPixels
                 ? ui.ImageByteFormat.rawStraightRgba
                 : ui.ImageByteFormat.png,
           ))!;
@@ -617,12 +619,8 @@ class ConnectorReceiptLayout {
             data.lengthInBytes,
           );
           return pw.Image(
-            useRaw
-                ? pw.RawImage(
-                    bytes: pixels,
-                    width: image.width,
-                    height: image.height,
-                  )
+            useDirectPixels
+                ? _ReceiptPixels(pixels, image.width, image.height)
                 : pw.MemoryImage(pixels),
             width: width,
             height: painter.height,
@@ -638,4 +636,23 @@ class ConnectorReceiptLayout {
       painter.dispose();
     }
   }
+}
+
+// Embed Flutter's RGBA buffer directly, avoiding package:image's pixel objects.
+class _ReceiptPixels extends pw.ImageProvider {
+  _ReceiptPixels(this.pixels, this.pixelWidth, this.pixelHeight)
+    : super(pixelWidth, pixelHeight, PdfImageOrientation.topLeft, null);
+
+  final Uint8List pixels;
+  final int pixelWidth;
+  final int pixelHeight;
+
+  @override
+  PdfImage buildImage(pw.Context context, {int? width, int? height}) =>
+      PdfImage(
+        context.document,
+        image: pixels,
+        width: pixelWidth,
+        height: pixelHeight,
+      );
 }
