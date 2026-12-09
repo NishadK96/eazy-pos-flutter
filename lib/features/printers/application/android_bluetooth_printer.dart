@@ -19,7 +19,8 @@ class AndroidBluetoothPrinter {
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   static bool handles(Printer printer) =>
-      printer.url.startsWith(urlPrefix) || printer.url.startsWith(usbUrlPrefix) ||
+      printer.url.startsWith(urlPrefix) ||
+      printer.url.startsWith(usbUrlPrefix) ||
       printer.url == sunmiUrl;
 
   static Future<bool> hasSunmiPrinter() async {
@@ -73,6 +74,7 @@ class AndroidBluetoothPrinter {
     }
     final usb = printer.url.startsWith(usbUrlPrefix);
     final sunmi = printer.url == sunmiUrl;
+    final timing = sunmi ? (Stopwatch()..start()) : null;
     final address = sunmi
         ? ''
         : printer.url.substring(usb ? usbUrlPrefix.length : urlPrefix.length);
@@ -86,13 +88,26 @@ class AndroidBluetoothPrinter {
     if (pages == 0) throw StateError('The receipt has no printable pages.');
     // Feed past the cutter and request a full cut. Printers without an
     // automatic cutter safely ignore the final GS V command.
-    output.add([0x0a, 0x0a, 0x0a, if (!sunmi) ...[0x1d, 0x56, 0x00]]);
+    output.add([
+      0x0a,
+      0x0a,
+      0x0a,
+      if (!sunmi) ...[0x1d, 0x56, 0x00],
+    ]);
     final bytes = output.takeBytes();
+    final rasterMs = timing?.elapsedMilliseconds;
     final printed = await _channel.invokeMethod<bool>('printBytes', {
       'transport': sunmi ? 'sunmi' : (usb ? 'usb' : 'bluetooth'),
       'address': address,
       'bytes': bytes,
     });
+    if (timing != null) {
+      debugPrint(
+        'EazyPosSunmi | raster and encode ${rasterMs}ms | '
+        'native submission ${timing.elapsedMilliseconds - rasterMs!}ms | '
+        'pages=$pages bytes=${bytes.length} accepted=${printed == true}',
+      );
+    }
     return printed == true;
   }
 
