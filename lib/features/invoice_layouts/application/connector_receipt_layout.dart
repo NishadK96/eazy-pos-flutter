@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:barcode/barcode.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show SizedBox, WidgetSpan;
@@ -91,6 +93,8 @@ class ConnectorReceiptLayout {
         features.every(_features.contains);
   }
 
+  static final _assetHashes = Expando<String>();
+
   Future<Uint8List> pdf(
     Future<Uint8List?> Function(Map<String, dynamic>) loadAsset,
   ) async {
@@ -108,7 +112,10 @@ class ConnectorReceiptLayout {
             return;
           }
           if (asset['kind'] == 'font') {
-            final family = 'Receipt-${sha256.convert(bytes)}';
+            final hash =
+                _assetHashes[bytes] ?? sha256.convert(bytes).toString();
+            _assetHashes[bytes] = hash;
+            final family = 'Receipt-$hash';
             final loading = _fonts.putIfAbsent(family, () async {
               final loader = FontLoader(family)
                 ..addFont(Future.value(ByteData.sublistView(bytes)));
@@ -596,13 +603,27 @@ class ConnectorReceiptLayout {
           (painter.height * 3).ceil(),
         );
         try {
+          final useRaw =
+              !kIsWeb &&
+              defaultTargetPlatform == TargetPlatform.android &&
+              _spec['contract'] == 'connector-provisional-layout';
           final data = (await image.toByteData(
-            format: ui.ImageByteFormat.png,
+            format: useRaw
+                ? ui.ImageByteFormat.rawStraightRgba
+                : ui.ImageByteFormat.png,
           ))!;
+          final pixels = data.buffer.asUint8List(
+            data.offsetInBytes,
+            data.lengthInBytes,
+          );
           return pw.Image(
-            pw.MemoryImage(
-              data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-            ),
+            useRaw
+                ? pw.RawImage(
+                    bytes: pixels,
+                    width: image.width,
+                    height: image.height,
+                  )
+                : pw.MemoryImage(pixels),
             width: width,
             height: painter.height,
             fit: pw.BoxFit.fill,

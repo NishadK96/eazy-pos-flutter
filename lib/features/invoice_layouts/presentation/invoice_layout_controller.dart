@@ -448,6 +448,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     final locationId = sale.locationId.isEmpty ? _locationId : sale.locationId;
     const documentType = 'pos';
     final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
+    final timing = !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+        ? (Stopwatch()..start())
+        : null;
     final preferredId = await repository.selectedProvisionalLayout(locationId);
     final preferred = preferredId == null
         ? null
@@ -464,12 +467,22 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             : null) ??
         await repository.load(locationId, documentType) ??
         OfflineTemplateCatalog.bundle(locationId, documentType);
+    final layoutMs = timing?.elapsedMilliseconds;
+    void logPreparation(String renderer) {
+      if (timing == null || layoutMs == null) return;
+      debugPrint(
+        'EazyPosOfflinePdf | cache ${layoutMs}ms | '
+        'render ${timing.elapsedMilliseconds - layoutMs}ms | renderer=$renderer',
+      );
+    }
+
     final provisional = await _renderProvisional(
       sale,
       offlineLayout,
       arabic: arabic,
     );
     if (provisional != null) {
+      logPreparation("structured");
       final spec = offlineLayout.manifest['provisional_render'] as Map;
       final width = (spec['paper'] as Map?)?['paper_width_mm'];
       return ErpInvoicePdf(
@@ -520,6 +533,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             cashierName: store.user?.name ?? '',
             layout: offlineLayout,
           );
+    logPreparation(
+      offlineLayout.rendererProfile.isEmpty ? 'arabic' : 'provisional',
+    );
     return ErpInvoicePdf(
       bytes: bytes,
       fileName: 'Invoice ${sale.invoiceNo}.pdf',
