@@ -29,6 +29,7 @@ import '../../cash_register/presentation/cash_register_dialog.dart';
 import '../../invoice_layouts/presentation/invoice_layout_controller.dart';
 import '../domain/kitchen_entities.dart';
 import '../../offline_pos/presentation/offline_pos_controller.dart';
+import '../../printers/application/android_bluetooth_printer.dart';
 import '../../printers/application/printer_controller.dart';
 import '../../settings/application/order_type_settings_controller.dart';
 import '../../settings/application/payment_method_settings_controller.dart';
@@ -1028,6 +1029,21 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     try {
       final store = ref.read(appStoreProvider);
       final printers = ref.read(printerControllerProvider);
+      final destinations = printers.selectedPrinters;
+      // The offline cashier receipt is a single job on the selected SUNMI
+      // built-in printer, even if other billing destinations are configured.
+      final builtIn = order.serverId == null && AndroidBluetoothPrinter.supported
+          ? destinations
+                .where(
+                  (printer) => printer.url == AndroidBluetoothPrinter.sunmiUrl,
+                )
+                .firstOrNull
+          : null;
+      final billingPrinters = builtIn == null ? destinations : [builtIn];
+      recordTiming?.call(
+        'billing destinations=${billingPrinters.length} '
+        'sunmi_direct=${builtIn != null}',
+      );
       final printed = await ref
           .read(invoiceLayoutControllerProvider.notifier)
           .printSale(
@@ -1037,7 +1053,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
                 : () => recordTiming('provisional receipt rendered'),
             businessName: store.business?.name ?? 'Eazy POS',
             settings: printers.settings,
-            printers: printers.selectedPrinters,
+            printers: billingPrinters,
             arabic:
                 Localizations.localeOf(context).languageCode.toLowerCase() ==
                 'ar',
