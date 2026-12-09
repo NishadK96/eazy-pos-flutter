@@ -35,6 +35,7 @@ import '../../settings/application/order_type_settings_controller.dart';
 import '../../settings/application/payment_method_settings_controller.dart';
 import '../../settings/application/pos_operating_mode_controller.dart';
 import 'kitchen_printing_controller.dart';
+import 'kitchen_action_panel.dart';
 import '../application/checkout_timing_stub.dart'
     if (dart.library.io) '../application/checkout_timing_io.dart';
 
@@ -2729,7 +2730,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     );
   }
 
-  Widget _desktopRailActions({required bool compact}) {
+  Widget _desktopRailActions({required bool compact, bool handheld = false}) {
     final disabled = _lines.isEmpty || _sending;
 
     Widget button({
@@ -2748,15 +2749,19 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
               ),
             )
           : OutlinedButton.styleFrom(
-              foregroundColor: _desktopText,
-              disabledForegroundColor: _desktopTextMuted.withValues(alpha: .68),
-              side: BorderSide(
-                color: _lightLayout
-                    ? _desktopBorder
-                    : onPressed == null
-                    ? const Color(0xFF42565E)
-                    : const Color(0xFF7F949B),
-              ),
+              foregroundColor: handheld ? null : _desktopText,
+              disabledForegroundColor: handheld
+                  ? null
+                  : _desktopTextMuted.withValues(alpha: .68),
+              side: handheld
+                  ? null
+                  : BorderSide(
+                      color: _lightLayout
+                          ? _desktopBorder
+                          : onPressed == null
+                          ? const Color(0xFF42565E)
+                          : const Color(0xFF7F949B),
+                    ),
               minimumSize: Size(double.infinity, compact ? 44 : 50),
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
               shape: RoundedRectangleBorder(
@@ -2766,8 +2771,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       final child = Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, size: 18),
-          const SizedBox(width: 7),
+          if (!handheld) ...[Icon(icon, size: 18), const SizedBox(width: 7)],
           Flexible(
             child: Text(
               label,
@@ -2794,82 +2798,62 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             );
     }
 
-    Widget row(List<Widget> children, {List<int>? flex}) => Row(
-      children: [
-        for (var index = 0; index < children.length; index++) ...[
-          if (index > 0) const SizedBox(width: 7),
-          Expanded(flex: flex?[index] ?? 1, child: children[index]),
-        ],
-      ],
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        row(
-          [
-            button(
-              label: 'Save as Draft',
-              icon: Icons.pause_outlined,
-              onPressed: _lines.isEmpty || _orderLocked || _sending
-                  ? null
-                  : () => unawaited(_saveDraft()),
-            ),
-            button(
-              label: 'KOT & Pay',
-              icon: Icons.point_of_sale_outlined,
-              onPressed: disabled ? null : () => unawaited(_billAndPay()),
-              primary: true,
-            ),
-          ],
-          flex: const [2, 3],
+    return KitchenActionPanel(
+      compact: compact,
+      buildAction: (action) => switch (action) {
+        KitchenAction.draft => button(
+          label: 'Save as Draft',
+          icon: Icons.pause_outlined,
+          onPressed: _lines.isEmpty || _orderLocked || _sending
+              ? null
+              : () => unawaited(_saveDraft()),
         ),
-        const SizedBox(height: 7),
-        row([
-          button(
-            key: const ValueKey('send-to-kitchen'),
-            label: 'Send KOT',
-            icon: Icons.soup_kitchen_rounded,
-            onPressed: disabled ? null : _sendToKitchen,
-          ),
-          button(
-            label: 'Print & Hold',
-            icon: Icons.print_outlined,
-            onPressed: _lines.isEmpty || _orderLocked || _sending
-                ? null
-                : _printAndHoldKitchenOrder,
-          ),
-          button(
-            label: 'KOT & Print',
-            icon: Icons.print_outlined,
-            onPressed: disabled ? null : _sendToKitchenAndPrint,
-          ),
-        ]),
-        const SizedBox(height: 7),
-        row([
-          button(
-            label: 'Create Bill',
-            icon: Icons.receipt_long_outlined,
-            onPressed: disabled ? null : () => unawaited(_createBill()),
-          ),
-          button(
-            label: 'Bill & Pay',
-            icon: Icons.payments_outlined,
-            onPressed: disabled
-                ? null
-                : () => unawaited(
-                    _billAndPay(sendToKitchen: false, printCustomerBill: false),
-                  ),
-          ),
-          button(
-            label: 'Bill & Print',
-            icon: Icons.print_rounded,
-            onPressed: disabled
-                ? null
-                : () => unawaited(_createBill(print: true)),
-          ),
-        ]),
-      ],
+        KitchenAction.kotPay => button(
+          label: 'KOT & Pay',
+          icon: Icons.point_of_sale_outlined,
+          onPressed: disabled ? null : () => unawaited(_billAndPay()),
+          primary: true,
+        ),
+        KitchenAction.sendKot => button(
+          key: const ValueKey('send-to-kitchen'),
+          label: 'Send KOT',
+          icon: Icons.soup_kitchen_rounded,
+          onPressed: disabled ? null : _sendToKitchen,
+        ),
+        KitchenAction.printHold => button(
+          label: 'Print & Hold',
+          icon: Icons.print_outlined,
+          onPressed: _lines.isEmpty || _orderLocked || _sending
+              ? null
+              : _printAndHoldKitchenOrder,
+        ),
+        KitchenAction.kotPrint => button(
+          label: 'KOT & Print',
+          icon: Icons.print_outlined,
+          onPressed: disabled ? null : _sendToKitchenAndPrint,
+        ),
+        KitchenAction.createBill => button(
+          label: 'Create Bill',
+          icon: Icons.receipt_long_outlined,
+          onPressed: disabled ? null : () => unawaited(_createBill()),
+        ),
+        KitchenAction.billPay => button(
+          label: 'Bill & Pay',
+          icon: Icons.payments_outlined,
+          onPressed: disabled
+              ? null
+              : () => unawaited(
+                  _billAndPay(sendToKitchen: false, printCustomerBill: false),
+                ),
+        ),
+        KitchenAction.billPrint => button(
+          label: 'Bill & Print',
+          icon: Icons.print_rounded,
+          onPressed: disabled
+              ? null
+              : () => unawaited(_createBill(print: true)),
+        ),
+      },
     );
   }
 
@@ -3953,7 +3937,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
                 MediaQuery.sizeOf(context).height < 800)
               _compactOrderActions()
             else if (showControls) ...[
-              _restaurantOrderActions(),
+              if (desktop)
+                _restaurantOrderActions()
+              else
+                _desktopRailActions(compact: true, handheld: true),
             ],
             if (showControls && desktop) ...[
               SizedBox(height: MediaQuery.sizeOf(context).height < 720 ? 0 : 6),
