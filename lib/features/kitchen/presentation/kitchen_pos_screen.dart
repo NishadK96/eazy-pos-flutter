@@ -31,6 +31,7 @@ import '../../settings/application/order_type_settings_controller.dart';
 import '../../settings/application/payment_method_settings_controller.dart';
 import '../../settings/application/pos_operating_mode_controller.dart';
 import 'kitchen_printing_controller.dart';
+import 'kitchen_action_panel.dart';
 import '../application/checkout_timing_stub.dart'
     if (dart.library.io) '../application/checkout_timing_io.dart';
 
@@ -561,7 +562,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   // with an uncertain server outcome.
   final _erpUnreachable = Stopwatch();
 
-  Future<bool> _shouldQueuePaidOrder(String locationId, String registerId) async {
+  Future<bool> _shouldQueuePaidOrder(
+    String locationId,
+    String registerId,
+  ) async {
     if (_savedTransactionId != null) return false;
     if (_offlineSession) return true;
     final context = ref.read(offlinePosControllerProvider).value?.context;
@@ -578,7 +582,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       return true;
     }
     try {
-      await ref.read(apiProvider).loggedInUser(token)
+      await ref
+          .read(apiProvider)
+          .loggedInUser(token)
           .timeout(const Duration(seconds: 1));
       _erpUnreachable.stop();
       return false;
@@ -586,7 +592,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       if (error is! TimeoutException && error is! http.ClientException) {
         return false;
       }
-      _erpUnreachable..reset()..start();
+      _erpUnreachable
+        ..reset()
+        ..start();
       return true;
     }
   }
@@ -970,16 +978,20 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       if (printed) {
         _show('Bill sent to the selected billing printer.');
       } else {
-        _show(paymentSaved
-            ? 'Payment saved. Receipt was not sent. Reprint from Sales.'
-            : 'Receipt was not sent to the printer.');
+        _show(
+          paymentSaved
+              ? 'Payment saved. Receipt was not sent. Reprint from Sales.'
+              : 'Receipt was not sent to the printer.',
+        );
       }
     } catch (error) {
       recordTiming?.call('billing print failed');
       if (mounted) {
-        _show(paymentSaved
-            ? 'Payment saved. Unable to print the receipt. Reprint from Sales.'
-            : 'Unable to print this bill: $error');
+        _show(
+          paymentSaved
+              ? 'Payment saved. Unable to print the receipt. Reprint from Sales.'
+              : 'Unable to print this bill: $error',
+        );
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -1008,7 +1020,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   Future<void> _printSavedOrderBill(Sale order) async {
     final stopwatch = Stopwatch()..start();
     final timing = <String>[];
-    void record(String stage) => timing.add('${stopwatch.elapsedMilliseconds}ms $stage');
+    void record(String stage) =>
+        timing.add('${stopwatch.elapsedMilliseconds}ms $stage');
     if (order.serverId == null) record('provisional print started');
     try {
       final store = ref.read(appStoreProvider);
@@ -1026,7 +1039,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
                 Localizations.localeOf(context).languageCode.toLowerCase() ==
                 'ar',
           );
-      if (!printed) throw StateError('The billing printer did not accept the receipt.');
+      if (!printed)
+        throw StateError('The billing printer did not accept the receipt.');
       record('printer accepted receipt');
       if (mounted) _show('Bill sent to the selected billing printer.');
     } catch (error) {
@@ -1119,8 +1133,12 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _show('No payment methods are enabled for this location.');
       return;
     }
-    final offlineContext = ref.read(offlinePosControllerProvider).value?.context;
-    final canSaveLocally = _savedTransactionId == null &&
+    final offlineContext = ref
+        .read(offlinePosControllerProvider)
+        .value
+        ?.context;
+    final canSaveLocally =
+        _savedTransactionId == null &&
         offlineContext != null &&
         offlineContext.active &&
         offlineContext.locationId == locationId &&
@@ -1183,7 +1201,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     recordTiming('payment selected');
     setState(() => _sending = true);
     try {
-      final queueLocally = saveOffline && canSaveLocally ||
+      final queueLocally =
+          saveOffline && canSaveLocally ||
           await _shouldQueuePaidOrder(locationId, register.id);
       if (!mounted) return;
       if (queueLocally) {
@@ -1217,14 +1236,19 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         (_, false, _, _) => 'unsupported_platform',
         (_, _, false, _) => 'customer_print_not_requested',
         (_, _, _, true) => 'business_customer',
-        _ => await invoiceLayouts.canPilotIssuedReceipt(
-            ref.read(printerControllerProvider).settings,
-            locationId,
-          ) ? null : 'route_not_eligible',
+        _ =>
+          await invoiceLayouts.canPilotIssuedReceipt(
+                ref.read(printerControllerProvider).settings,
+                locationId,
+              )
+              ? null
+              : 'route_not_eligible',
       };
       final requestIssuedReceipt = receiptBlocker == null;
       if (transactionId == null) {
-        recordTiming('sale request opt_in=$requestIssuedReceipt reason=${receiptBlocker ?? 'eligible'}');
+        recordTiming(
+          'sale request opt_in=$requestIssuedReceipt reason=${receiptBlocker ?? 'eligible'}',
+        );
         _pendingClientTransactionId ??= _newClientTransactionId();
         transactionId = await ref
             .read(kitchenPrintingControllerProvider.notifier)
@@ -1275,7 +1299,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       // Kitchen job generation can involve several backend requests and must
       // not hold up the customer receipt after payment has succeeded.
       recordTiming('sale confirmed transaction=$transactionId');
-      if (creatingSale && requestIssuedReceipt && issuedReceipt == null && mounted) {
+      if (creatingSale &&
+          requestIssuedReceipt &&
+          issuedReceipt == null &&
+          mounted) {
         recordTiming('sale response receipt missing; checking saved receipt');
         try {
           issuedReceipt = await ref
@@ -1284,13 +1311,16 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
               .timeout(const Duration(seconds: 2));
           recordTiming('receipt source=lookup');
         } on ApiException catch (error) {
-          recordTiming('receipt lookup status=${error.statusCode ?? 'unknown'}');
+          recordTiming(
+            'receipt lookup status=${error.statusCode ?? 'unknown'}',
+          );
         } catch (_) {
           recordTiming('receipt lookup unavailable');
         }
       }
       if (issuedReceipt != null &&
-          issuedReceipt?['server_transaction_id']?.toString() != transactionId) {
+          issuedReceipt?['server_transaction_id']?.toString() !=
+              transactionId) {
         recordTiming('receipt transaction mismatch');
         issuedReceipt = null;
       }
@@ -1301,8 +1331,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         _ => 'missing_or_unknown',
       };
       final reason = issuedReceipt?['reason_code'];
-      final reasonSuffix = reason is String &&
-              RegExp(r'^[A-Z0-9_]{1,64}$').hasMatch(reason)
+      final reasonSuffix =
+          reason is String && RegExp(r'^[A-Z0-9_]{1,64}$').hasMatch(reason)
           ? ' reason=$reason'
           : '';
       recordTiming('receipt state=$receiptState$reasonSuffix');
@@ -2709,7 +2739,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     );
   }
 
-  Widget _desktopRailActions({required bool compact}) {
+  Widget _desktopRailActions({required bool compact, bool handheld = false}) {
     final disabled = _lines.isEmpty || _sending;
 
     Widget button({
@@ -2728,15 +2758,19 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
               ),
             )
           : OutlinedButton.styleFrom(
-              foregroundColor: _desktopText,
-              disabledForegroundColor: _desktopTextMuted.withValues(alpha: .68),
-              side: BorderSide(
-                color: _lightLayout
-                    ? _desktopBorder
-                    : onPressed == null
-                    ? const Color(0xFF42565E)
-                    : const Color(0xFF7F949B),
-              ),
+              foregroundColor: handheld ? null : _desktopText,
+              disabledForegroundColor: handheld
+                  ? null
+                  : _desktopTextMuted.withValues(alpha: .68),
+              side: handheld
+                  ? null
+                  : BorderSide(
+                      color: _lightLayout
+                          ? _desktopBorder
+                          : onPressed == null
+                          ? const Color(0xFF42565E)
+                          : const Color(0xFF7F949B),
+                    ),
               minimumSize: Size(double.infinity, compact ? 44 : 50),
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
               shape: RoundedRectangleBorder(
@@ -2746,8 +2780,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       final child = Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, size: 18),
-          const SizedBox(width: 7),
+          if (!handheld) ...[Icon(icon, size: 18), const SizedBox(width: 7)],
           Flexible(
             child: Text(
               label,
@@ -2774,82 +2807,62 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             );
     }
 
-    Widget row(List<Widget> children, {List<int>? flex}) => Row(
-      children: [
-        for (var index = 0; index < children.length; index++) ...[
-          if (index > 0) const SizedBox(width: 7),
-          Expanded(flex: flex?[index] ?? 1, child: children[index]),
-        ],
-      ],
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        row(
-          [
-            button(
-              label: 'Save as Draft',
-              icon: Icons.pause_outlined,
-              onPressed: _lines.isEmpty || _orderLocked || _sending
-                  ? null
-                  : () => unawaited(_saveDraft()),
-            ),
-            button(
-              label: 'KOT & Pay',
-              icon: Icons.point_of_sale_outlined,
-              onPressed: disabled ? null : () => unawaited(_billAndPay()),
-              primary: true,
-            ),
-          ],
-          flex: const [2, 3],
+    return KitchenActionPanel(
+      compact: compact,
+      buildAction: (action) => switch (action) {
+        KitchenAction.draft => button(
+          label: 'Save as Draft',
+          icon: Icons.pause_outlined,
+          onPressed: _lines.isEmpty || _orderLocked || _sending
+              ? null
+              : () => unawaited(_saveDraft()),
         ),
-        const SizedBox(height: 7),
-        row([
-          button(
-            key: const ValueKey('send-to-kitchen'),
-            label: 'Send KOT',
-            icon: Icons.soup_kitchen_rounded,
-            onPressed: disabled ? null : _sendToKitchen,
-          ),
-          button(
-            label: 'Print & Hold',
-            icon: Icons.print_outlined,
-            onPressed: _lines.isEmpty || _orderLocked || _sending
-                ? null
-                : _printAndHoldKitchenOrder,
-          ),
-          button(
-            label: 'KOT & Print',
-            icon: Icons.print_outlined,
-            onPressed: disabled ? null : _sendToKitchenAndPrint,
-          ),
-        ]),
-        const SizedBox(height: 7),
-        row([
-          button(
-            label: 'Create Bill',
-            icon: Icons.receipt_long_outlined,
-            onPressed: disabled ? null : () => unawaited(_createBill()),
-          ),
-          button(
-            label: 'Bill & Pay',
-            icon: Icons.payments_outlined,
-            onPressed: disabled
-                ? null
-                : () => unawaited(
-                    _billAndPay(sendToKitchen: false, printCustomerBill: false),
-                  ),
-          ),
-          button(
-            label: 'Bill & Print',
-            icon: Icons.print_rounded,
-            onPressed: disabled
-                ? null
-                : () => unawaited(_createBill(print: true)),
-          ),
-        ]),
-      ],
+        KitchenAction.kotPay => button(
+          label: 'KOT & Pay',
+          icon: Icons.point_of_sale_outlined,
+          onPressed: disabled ? null : () => unawaited(_billAndPay()),
+          primary: true,
+        ),
+        KitchenAction.sendKot => button(
+          key: const ValueKey('send-to-kitchen'),
+          label: 'Send KOT',
+          icon: Icons.soup_kitchen_rounded,
+          onPressed: disabled ? null : _sendToKitchen,
+        ),
+        KitchenAction.printHold => button(
+          label: 'Print & Hold',
+          icon: Icons.print_outlined,
+          onPressed: _lines.isEmpty || _orderLocked || _sending
+              ? null
+              : _printAndHoldKitchenOrder,
+        ),
+        KitchenAction.kotPrint => button(
+          label: 'KOT & Print',
+          icon: Icons.print_outlined,
+          onPressed: disabled ? null : _sendToKitchenAndPrint,
+        ),
+        KitchenAction.createBill => button(
+          label: 'Create Bill',
+          icon: Icons.receipt_long_outlined,
+          onPressed: disabled ? null : () => unawaited(_createBill()),
+        ),
+        KitchenAction.billPay => button(
+          label: 'Bill & Pay',
+          icon: Icons.payments_outlined,
+          onPressed: disabled
+              ? null
+              : () => unawaited(
+                  _billAndPay(sendToKitchen: false, printCustomerBill: false),
+                ),
+        ),
+        KitchenAction.billPrint => button(
+          label: 'Bill & Print',
+          icon: Icons.print_rounded,
+          onPressed: disabled
+              ? null
+              : () => unawaited(_createBill(print: true)),
+        ),
+      },
     );
   }
 
@@ -3918,7 +3931,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
                 MediaQuery.sizeOf(context).height < 800)
               _compactOrderActions()
             else if (showControls) ...[
-              _restaurantOrderActions(),
+              if (desktop)
+                _restaurantOrderActions()
+              else
+                _desktopRailActions(compact: true, handheld: true),
             ],
             if (showControls && desktop) ...[
               SizedBox(height: MediaQuery.sizeOf(context).height < 720 ? 0 : 6),
