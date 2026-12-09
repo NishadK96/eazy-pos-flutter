@@ -6877,7 +6877,7 @@ class SyncScreen extends ConsumerWidget {
                 const SizedBox(height: 8),
                 Text(
                   offlineState?.ready == true
-                      ? '${offlineState!.pendingCount} retail/kitchen order(s) waiting to synchronize. ${offlineState.catalog.products.length} products cached. Authorization expires ${DateFormat('dd MMM yyyy, HH:mm').format(offlineState.context!.authorizedUntil.toLocal())}.'
+                      ? '${offlineState!.awaitingSyncCount} order(s) waiting to sync. ${offlineState.kitchenPrintCount} synced order(s) waiting for kitchen printing. ${offlineState.catalog.products.length} products cached. Authorization expires ${DateFormat('dd MMM yyyy, HH:mm').format(offlineState.context!.authorizedUntil.toLocal())}.'
                       : 'Connect once with an open register to authorize this device for offline sales.',
                   style: const TextStyle(color: AppColors.muted),
                 ),
@@ -6964,7 +6964,7 @@ class SyncScreen extends ConsumerWidget {
                       ),
                     OutlinedButton.icon(
                       onPressed:
-                          offlineState?.pendingCount == 0 ||
+                          (offlineState?.awaitingSyncCount ?? 0) == 0 ||
                               offlineState?.syncing == true
                           ? null
                           : () async {
@@ -6987,9 +6987,33 @@ class SyncScreen extends ConsumerWidget {
                             )
                           : const Icon(Icons.cloud_sync_outlined),
                       label: Text(
-                        'Sync queued orders (${offlineState?.pendingCount ?? 0})',
+                        'Sync queued orders (${offlineState?.awaitingSyncCount ?? 0})',
                       ),
                     ),
+                    if ((offlineState?.kitchenPrintCount ?? 0) > 0)
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.print_outlined),
+                        label: Text(
+                          'Retry kitchen tickets (${offlineState!.kitchenPrintCount})',
+                        ),
+                        onPressed: offlineState.syncing
+                            ? null
+                            : () async {
+                                try {
+                                  await ref
+                                      .read(
+                                        offlinePosControllerProvider.notifier,
+                                      )
+                                      .syncNow(retryKitchenPrints: true);
+                                } catch (error) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(error.toString())),
+                                    );
+                                  }
+                                }
+                              },
+                      ),
                     OutlinedButton.icon(
                       onPressed:
                           offlineState?.ready != true || offline.isLoading
