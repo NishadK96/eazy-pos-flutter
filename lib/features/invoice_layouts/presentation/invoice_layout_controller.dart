@@ -66,11 +66,13 @@ bool _isSupportedProvisional(Object? spec) =>
     spec is Map<String, dynamic> &&
     spec['contract'] == 'connector-provisional-layout' &&
     spec['contract_version'] == 1 &&
-    const {
-      'arabic-compact@1',
-      'arabic-simple-80mm@1',
-      'sup-bilingual-aren-80mm@1',
-    }.contains(spec['design_version']);
+    _provisionalDesigns.contains('${spec['design_version']}');
+
+const _provisionalDesigns = {
+  'arabic-compact@1',
+  'arabic-simple-80mm@1',
+  'sup-bilingual-aren-80mm@1',
+};
 
 class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
   String _locationId = '';
@@ -821,7 +823,14 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
     await repository.saveCatalog(catalog);
     final supported = catalog.layouts
-        .where((layout) => layout.offlineSupported)
+        .where(
+          (layout) =>
+              layout.offlineSupported ||
+              // The catalog flag can describe the legacy renderer. A supported
+              // provisional manifest may still exist for this ERP design.
+              (catalog.documentType == 'pos' &&
+                  _provisionalDesigns.contains('${layout.design}@1')),
+        )
         .toList(growable: false);
     if (supported.isEmpty) return;
     try {
@@ -844,12 +853,10 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
               final revision =
                   (manifest['layout'] as Map?)?['revision']?.toString() ?? '';
               final provisional = manifest['provisional_render'];
+              final supportsProvisional = _isSupportedProvisional(provisional);
+              if (!layout.offlineSupported && !supportsProvisional) return null;
               final provisionalAssets =
-                  layout.offlineSupported &&
-                      provisional is Map &&
-                      provisional['contract'] ==
-                          'connector-provisional-layout' &&
-                      provisional['contract_version'] == 1
+                  supportsProvisional && provisional is Map
                   ? _descriptorList(provisional['assets'])
                   : const <Map<String, dynamic>>[];
               bool matchesAsset(Map<String, dynamic> asset, Uint8List? bytes) =>
