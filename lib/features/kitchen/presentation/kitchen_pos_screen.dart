@@ -1118,20 +1118,60 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _show('No payment methods are enabled for this location.');
       return;
     }
+    final offlineContext = ref
+        .read(offlinePosControllerProvider)
+        .value
+        ?.context;
+    final canSaveLocally =
+        _savedTransactionId == null &&
+        offlineContext != null &&
+        offlineContext.active &&
+        offlineContext.locationId == locationId &&
+        offlineContext.cashRegisterId == register.id;
+    const offlinePreference = 'kitchen_pos_save_sales_offline';
+    final preferences = canSaveLocally
+        ? await SharedPreferences.getInstance()
+        : null;
+    if (!mounted) return;
+    var saveOffline =
+        _offlineSession || (preferences?.getBool(offlinePreference) ?? false);
     final method = await showDialog<PaymentOption>(
       context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: const Text('Select payment method'),
-        children: [
-          for (final option in methods)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(dialogContext, option),
-              child: ListTile(
-                leading: const Icon(Icons.payments_outlined),
-                title: Text(option.label),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => SimpleDialog(
+          title: const Text('Select payment method'),
+          children: [
+            if (canSaveLocally)
+              CheckboxListTile(
+                title: const Text('Save this sale offline'),
+                subtitle: const Text('Stays selected until you untick it.'),
+                value: saveOffline,
+                onChanged: _offlineSession
+                    ? null
+                    : (value) async {
+                        final enabled = value == true;
+                        setDialogState(() => saveOffline = enabled);
+                        if (!await preferences!.setBool(
+                              offlinePreference,
+                              enabled,
+                            ) &&
+                            mounted) {
+                          _show(
+                            'Could not remember the offline checkout preference.',
+                          );
+                        }
+                      },
               ),
-            ),
-        ],
+            for (final option in methods)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(dialogContext, option),
+                child: ListTile(
+                  leading: const Icon(Icons.payments_outlined),
+                  title: Text(option.label),
+                ),
+              ),
+          ],
+        ),
       ),
     );
     if (method == null || !mounted) return;
@@ -1146,7 +1186,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     recordTiming('payment selected');
     setState(() => _sending = true);
     try {
-      if (_offlineSession && _savedTransactionId == null) {
+      if (saveOffline && _savedTransactionId == null) {
         final sale = await _queueOfflineOrder(
           'final',
           paymentMethod: method.code,

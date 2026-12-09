@@ -3,7 +3,7 @@ name: Build Eazy POS for Android
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, codex/android-sunmi-offline]
     tags: ['v*']
 
 permissions:
