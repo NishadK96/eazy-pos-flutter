@@ -14,6 +14,7 @@ class AndroidBluetoothPrinter {
   static const usbUrlPrefix = 'usb://';
   static const sunmiUrl = 'sunmi://built-in';
   static const _channel = MethodChannel('com.eazy.pos/bluetooth_printer');
+  static const _sunmiRaster = MethodChannel('com.eazy.pos/sunmi_raster');
 
   static bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -82,9 +83,12 @@ class AndroidBluetoothPrinter {
     final output = BytesBuilder(copy: false)..add([0x1b, 0x40]);
     var pages = 0;
     var encodingUs = 0;
+    var nativePages = 0;
     await for (final page in Printing.raster(pdf, dpi: 203)) {
       final beforeEncoding = timing?.elapsedMicroseconds;
-      output.add(encodePdfRaster(page, width));
+      final native = sunmi ? await _encodeSunmiPage(page, width) : null;
+      if (native != null) nativePages++;
+      output.add(native ?? encodePdfRaster(page, width));
       if (beforeEncoding != null) {
         encodingUs += timing!.elapsedMicroseconds - beforeEncoding;
       }
@@ -111,10 +115,25 @@ class AndroidBluetoothPrinter {
         'EazyPosSunmi | PDF raster ${(preparationUs! - encodingUs) ~/ 1000}ms | '
         'thermal encoding ${encodingUs ~/ 1000}ms | '
         'native submission ${(timing.elapsedMicroseconds - preparationUs) ~/ 1000}ms | '
-        'pages=$pages bytes=${bytes.length} accepted=${printed == true}',
+        'pages=$pages native_pages=$nativePages bytes=${bytes.length} accepted=${printed == true}',
       );
     }
     return printed == true;
+  }
+
+  static Future<Uint8List?> _encodeSunmiPage(PdfRaster page, int width) async {
+    try {
+      return await _sunmiRaster.invokeMethod<Uint8List>('encode', {
+        'pixels': page.pixels,
+        'width': page.width,
+        'height': page.height,
+        'targetWidth': width,
+      });
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
   }
 
   @visibleForTesting

@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:eazy_pos/features/offline_pos/data/offline_pos_storage.dart';
 import 'package:eazy_pos/features/offline_pos/domain/offline_pos_entities.dart';
@@ -8,6 +11,39 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test(
+    'Android reads the old queue until the native queue is written',
+    () async {
+      const channel = MethodChannel('com.eazy.pos/offline_queue');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      String? nativeQueue;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'read') return nativeQueue;
+        expect(call.method, 'write');
+        nativeQueue = call.arguments as String;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final existing = OfflineSaleRecord(
+        localSaleId: 'sale-1',
+        clientTransactionId: 'transaction-1',
+        provisionalInvoiceRef: 'OFF-1',
+        createdAt: DateTime(2026, 8, 27),
+        payload: const {},
+      );
+      SharedPreferences.setMockInitialValues({
+        'offline_pos_queue_v1': jsonEncode([existing.toJson()]),
+      });
+
+      final storage = OfflinePosStorage();
+      expect((await storage.load()).queue.single.localSaleId, 'sale-1');
+      await storage.saveQueue([]);
+      expect(nativeQueue, '[]');
+      expect((await OfflinePosStorage().load()).queue, isEmpty);
+    },
+  );
 
   test('offline catalog and pending sale survive a cold restart', () async {
     final storage = OfflinePosStorage();

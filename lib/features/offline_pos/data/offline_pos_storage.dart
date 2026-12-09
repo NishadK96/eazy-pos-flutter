@@ -1,9 +1,17 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../shared/models/entities.dart';
 import '../domain/offline_pos_entities.dart';
 
 class OfflinePosStorage {
+  static const _androidQueue = MethodChannel('com.eazy.pos/offline_queue');
+
+  bool get _usesAndroidQueue =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
   static const _contextKey = 'offline_pos_context_v1';
   static const _queueKey = 'offline_pos_queue_v1';
   static const _catalogKey = 'offline_pos_catalog_v1';
@@ -12,7 +20,15 @@ class OfflinePosStorage {
   Future<OfflinePosState> load() async {
     final preferences = await SharedPreferences.getInstance();
     final contextText = preferences.getString(_contextKey);
-    final queueText = preferences.getString(_queueKey);
+    String? queueText;
+    if (_usesAndroidQueue) {
+      try {
+        queueText = await _androidQueue.invokeMethod<String>('read');
+      } on MissingPluginException {
+        // Hosts without the Android channel retain the preferences store.
+      }
+    }
+    queueText ??= preferences.getString(_queueKey);
     final catalogText = preferences.getString(_catalogKey);
     final queueJson = queueText == null ? const [] : jsonDecode(queueText);
     return OfflinePosState(
@@ -40,11 +56,17 @@ class OfflinePosStorage {
   }
 
   Future<void> saveQueue(List<OfflineSaleRecord> queue) async {
+    final payload = jsonEncode(queue.map((item) => item.toJson()).toList());
+    if (_usesAndroidQueue) {
+      try {
+        await _androidQueue.invokeMethod<void>('write', payload);
+        return;
+      } on MissingPluginException {
+        // Hosts without the Android channel retain the preferences store.
+      }
+    }
     final preferences = await SharedPreferences.getInstance();
-    final saved = await preferences.setString(
-      _queueKey,
-      jsonEncode(queue.map((item) => item.toJson()).toList()),
-    );
+    final saved = await preferences.setString(_queueKey, payload);
     if (!saved) throw StateError('Unable to save the offline sale queue.');
   }
 
