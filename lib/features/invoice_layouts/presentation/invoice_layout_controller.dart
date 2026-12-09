@@ -44,9 +44,10 @@ final offlineProvisionalLayoutsProvider =
       final catalog = ref.watch(invoiceLayoutControllerProvider).value;
       final repository = ref.watch(offlineInvoiceLayoutRepositoryProvider);
       final scoped =
-          catalog?.locationId == locationId && catalog?.documentType == 'pos'
-          ? catalog
-          : await repository.loadCatalog(locationId, 'pos');
+          await repository.loadCatalog(locationId, 'pos') ??
+          (catalog?.locationId == locationId && catalog?.documentType == 'pos'
+              ? catalog
+              : null);
       final layouts = <ErpInvoiceLayout>[];
       for (final layout in scoped?.layouts ?? const <ErpInvoiceLayout>[]) {
         final bundle = await repository.loadLayout(
@@ -108,6 +109,23 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     state = await AsyncValue.guard(_load);
   }
 
+  Future<int> downloadOfflinePosLayouts(String locationId) async {
+    final catalog = await _authorized(
+      (token) => ref
+          .read(apiProvider)
+          .invoiceLayouts(
+            accessToken: token,
+            locationId: locationId,
+            documentType: 'pos',
+          ),
+    );
+    await _cacheOfflineLayouts(catalog);
+    final provider = offlineProvisionalLayoutsProvider(locationId);
+    ref.invalidate(provider);
+    final cached = await ref.read(provider.future);
+    return cached.$1.length;
+  }
+
   Future<List<ErpInvoiceDesign>> designs() => _authorized(
     (token) => ref.read(apiProvider).invoiceTemplateDesigns(token),
   );
@@ -124,16 +142,24 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         OfflineTemplateCatalog.presets.first.id;
   }
 
-  Future<void> selectOfflineTemplate(String presetId) async {
-    await ref
-        .read(offlineInvoiceLayoutRepositoryProvider)
-        .save(
-          OfflineTemplateCatalog.bundle(
-            _locationId,
-            _documentType,
-            presetId: presetId,
-          ),
-        );
+  Future<void> selectOfflineTemplate(
+    String presetId, {
+    String? posLocationId,
+  }) async {
+    final locationId = posLocationId ?? _locationId;
+    final documentType = posLocationId == null ? _documentType : 'pos';
+    final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
+    await repository.save(
+      OfflineTemplateCatalog.bundle(
+        locationId,
+        documentType,
+        presetId: presetId,
+      ),
+    );
+    if (documentType == 'pos') {
+      await repository.selectProvisionalLayout(locationId, presetId);
+      ref.invalidate(offlineProvisionalLayoutsProvider(locationId));
+    }
     ref.invalidate(selectedOfflineInvoiceTemplateProvider);
   }
 
@@ -424,8 +450,14 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     final preferred = preferredId == null
         ? null
         : await repository.loadLayout(locationId, documentType, preferredId);
+    final preferredIsBundled = OfflineTemplateCatalog.presets.any(
+      (preset) => preset.id == preferredId,
+    );
     final offlineLayout =
-        (_isSupportedProvisional(preferred?.manifest['provisional_render'])
+        (preferredIsBundled ||
+                _isSupportedProvisional(
+                  preferred?.manifest['provisional_render'],
+                )
             ? preferred
             : null) ??
         await repository.load(locationId, documentType) ??

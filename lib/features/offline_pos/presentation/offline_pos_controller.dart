@@ -1,5 +1,6 @@
 import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../apis/api.dart';
 import '../../../core/network/api_provider.dart';
 import '../../../shared/models/entities.dart';
@@ -9,6 +10,8 @@ import '../../pos/domain/client_sale_calculation.dart';
 import '../../store/app_store.dart';
 import '../data/offline_pos_storage.dart';
 import '../domain/offline_pos_entities.dart';
+
+const kitchenOfflineCheckoutPreference = 'kitchen_pos_save_sales_offline';
 
 final offlinePosControllerProvider =
     AsyncNotifierProvider<OfflinePosController, OfflinePosState>(
@@ -24,6 +27,17 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     _hydrate(cached.catalog);
     _restoreQueuedKitchenSales(cached);
     return cached;
+  }
+
+  Future<void> resumeOnlineCheckout() async {
+    if (ref.read(authControllerProvider).asData?.value ==
+        'offline-local-session') {
+      await ref.read(authControllerProvider.notifier).refreshAccessToken();
+    }
+    final preferences = await SharedPreferences.getInstance();
+    if (!await preferences.setBool(kitchenOfflineCheckoutPreference, false)) {
+      throw StateError('Unable to switch to online checkout.');
+    }
   }
 
   Future<void> prepare({

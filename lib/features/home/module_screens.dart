@@ -4107,8 +4107,7 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
               Expanded(
                 child: PageTitle(
                   'Sales history',
-                  subtitle:
-                      context.tr(
+                  subtitle: context.tr(
                     'Totals cover the selected period. Search, table filters and export apply to the current page.',
                   ),
                 ),
@@ -4181,10 +4180,7 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
             ),
           ],
           const SizedBox(height: 14),
-          _SalesHistoryTabs(
-            showingReturns: false,
-            onChanged: _changeSalesTab,
-          ),
+          _SalesHistoryTabs(showingReturns: false, onChanged: _changeSalesTab),
           const SizedBox(height: 18),
           LayoutBuilder(
             builder: (context, constraints) {
@@ -4278,7 +4274,9 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
               children: [
                 _SalesSummaryCard(
                   label: 'Total sales',
-                  value: summary == null ? summaryPlaceholder : money(summary.total),
+                  value: summary == null
+                      ? summaryPlaceholder
+                      : money(summary.total),
                   icon: Icons.trending_up,
                   tint: const Color(0xFFE0F6DF),
                   iconColor: const Color(0xFF159447),
@@ -4407,10 +4405,7 @@ class _SalesScreenState extends ConsumerState<SalesScreen> {
             ],
           ),
           const SizedBox(height: 14),
-          _SalesHistoryTabs(
-            showingReturns: true,
-            onChanged: _changeSalesTab,
-          ),
+          _SalesHistoryTabs(showingReturns: true, onChanged: _changeSalesTab),
           const SizedBox(height: 14),
           LayoutBuilder(
             builder: (context, constraints) {
@@ -6931,6 +6926,31 @@ class SyncScreen extends ConsumerWidget {
                       icon: const Icon(Icons.offline_bolt_outlined),
                       label: const Text('Prepare offline mode'),
                     ),
+                    if (offlineState?.ready == true)
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.cloud_done_outlined),
+                        label: const Text('Use online checkout'),
+                        onPressed: () async {
+                          try {
+                            await ref
+                                .read(offlinePosControllerProvider.notifier)
+                                .resumeOnlineCheckout();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Online checkout selected.'),
+                                ),
+                              );
+                            }
+                          } catch (error) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(error.toString())),
+                              );
+                            }
+                          }
+                        },
+                      ),
                     OutlinedButton.icon(
                       onPressed:
                           offlineState?.pendingCount == 0 ||
@@ -7395,7 +7415,8 @@ class _OrderTypeSettingsDialog extends ConsumerWidget {
                 ],
                 onChanged: (code) {
                   if (code != null) {
-                    ref.read(orderTypeSettingsProvider.notifier)
+                    ref
+                        .read(orderTypeSettingsProvider.notifier)
                         .setKitchenDefault(code);
                   }
                 },

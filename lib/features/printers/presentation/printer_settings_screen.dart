@@ -837,6 +837,7 @@ class _InvoiceDesignsPanel extends ConsumerStatefulWidget {
 
 class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
   bool _expanded = true;
+  bool _downloadingOfflineLayouts = false;
 
   @override
   Widget build(BuildContext context) {
@@ -849,7 +850,7 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
     final cached = locationId == null
         ? null
         : ref.watch(offlineProvisionalLayoutsProvider(locationId)).value;
-    final selectedTemplateId = selectedTemplate.asData?.value;
+    final selectedTemplateId = cached?.$2 ?? selectedTemplate.asData?.value;
     OfflineTemplatePreset? selectedPreset;
     for (final preset in OfflineTemplateCatalog.presets) {
       if (preset.id == selectedTemplateId) {
@@ -943,6 +944,50 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                 ),
               ),
             ),
+            if (_expanded && locationId != null) ...[
+              if (cached?.$1.isEmpty ?? true)
+                const Text(
+                  'No ERP layouts are cached for this location. Bundled templates are available below.',
+                ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.download_outlined),
+                  label: Text(
+                    _downloadingOfflineLayouts
+                        ? 'Downloading layouts…'
+                        : 'Download offline ERP layouts',
+                  ),
+                  onPressed: _downloadingOfflineLayouts
+                      ? null
+                      : () async {
+                          setState(() => _downloadingOfflineLayouts = true);
+                          try {
+                            final count = await controller
+                                .downloadOfflinePosLayouts(locationId);
+                            if (context.mounted) {
+                              PrinterSettingsScreen._message(
+                                context,
+                                '$count ERP layout(s) available offline.',
+                              );
+                            }
+                          } catch (error) {
+                            if (context.mounted) {
+                              PrinterSettingsScreen._message(
+                                context,
+                                error.toString(),
+                              );
+                            }
+                          } finally {
+                            if (mounted)
+                              setState(
+                                () => _downloadingOfflineLayouts = false,
+                              );
+                          }
+                        },
+                ),
+              ),
+            ],
             if (_expanded &&
                 locationId != null &&
                 cached != null &&
@@ -1030,7 +1075,8 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                       spacing: 12,
                       runSpacing: 12,
                       children: OfflineTemplateCatalog.presets.map((design) {
-                        final selected = selectedId == design.id;
+                        final selected =
+                            (cached?.$2 ?? selectedId) == design.id;
                         final layout = ErpInvoiceLayout(
                           id: design.id,
                           name: design.name,
@@ -1062,6 +1108,7 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                                 try {
                                   await controller.selectOfflineTemplate(
                                     design.id,
+                                    posLocationId: locationId,
                                   );
                                   if (context.mounted) {
                                     PrinterSettingsScreen._message(
