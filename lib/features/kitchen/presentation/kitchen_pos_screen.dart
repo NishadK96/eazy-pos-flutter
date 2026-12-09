@@ -490,6 +490,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   bool get _lightLayout => _layout == _KitchenLayout.light;
   Color get _desktopText => _lightLayout ? AppColors.ink : Colors.white;
   bool _sending = false;
+  bool _paymentFlowOpen = false;
   bool _savingCategoryOrder = false;
   double _classicOrderPanelWidth = 360;
   double _categoryPanelWidth = 148;
@@ -661,7 +662,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       instanceId: modifiers.isEmpty ? null : _newLineInstanceId(product.id),
     );
     setState(() {
-      final mergeTarget = !_separateItems && modifiers.isEmpty && selection.note.isEmpty
+      final mergeTarget =
+          !_separateItems && modifiers.isEmpty && selection.note.isEmpty
           ? _lines.values
                 .where(
                   (line) =>
@@ -1091,7 +1093,22 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     bool sendToKitchen = true,
     bool printCustomerBill = true,
   }) async {
-    if (_sending || _lines.isEmpty) return;
+    if (_paymentFlowOpen || _sending || _lines.isEmpty) return;
+    _paymentFlowOpen = true;
+    try {
+      await _completePayment(
+        sendToKitchen: sendToKitchen,
+        printCustomerBill: printCustomerBill,
+      );
+    } finally {
+      _paymentFlowOpen = false;
+    }
+  }
+
+  Future<void> _completePayment({
+    required bool sendToKitchen,
+    required bool printCustomerBill,
+  }) async {
     final store = ref.read(appStoreProvider);
     final locationId = _locationId(store);
     final customer = _customer(store);
@@ -1494,10 +1511,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             ),
           ),
           actions: [
-            TextButton(
-              onPressed: close,
-              child: const Text('Cancel'),
-            ),
+            TextButton(onPressed: close, child: const Text('Cancel')),
             if (line.unitPriceOverride != null)
               TextButton(
                 onPressed: () => close(-1),

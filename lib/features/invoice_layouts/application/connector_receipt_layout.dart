@@ -1,0 +1,620 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:barcode/barcode.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/painting.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show SizedBox, WidgetSpan;
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+
+typedef _Json = Map<String, dynamic>;
+
+class ConnectorReceiptLayout {
+  ConnectorReceiptLayout(this._receipt)
+    : _spec = _object(_receipt['local_render']);
+
+  ConnectorReceiptLayout.provisional(Map<String, dynamic> spec)
+    : _receipt = const {},
+      _spec = spec;
+
+  static const designs = {
+    'arabic-simple-80mm': 80,
+    'ar-recipt': 80,
+    'ar-recipt-58': 58,
+    'ar-recipt-58-original': 58,
+    'arabic-compact': 80,
+    'sup-bilingual-aren-80mm': 80,
+    'sup-bilingual-aren-58mm': 58,
+  };
+  static const _features = {
+    'stack',
+    'row',
+    'box',
+    'text',
+    'separator',
+    'spacer',
+    'image',
+    'qr',
+    'barcode',
+    'repeat',
+    'money',
+    'visible_if',
+    'script_font_runs',
+    'bold_text',
+    'money_symbol_image',
+    'hard_line_breaks',
+  };
+  static final _fonts = <String, Future<void>>{};
+  static final _arabic = RegExp(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]+');
+
+  final _Json _receipt;
+  final _Json _spec;
+  String? get design => _spec['source_design'] as String?;
+  late final _Json _typography = _object(_spec['typography']);
+  late final _Json _money = _object(_spec['money']);
+  final _families = <String, String>{};
+  final _pdfImages = <String, pw.ImageProvider>{};
+  final _inlineImages = <String, ui.Image>{};
+
+  static _Json _object(Object? value) => value is _Json ? value : const {};
+  static Iterable<_Json> _objects(Object? value) =>
+      (value as List).cast<_Json>();
+  static double _mm(Object? value) => (value as num?)?.toDouble() ?? 0;
+  static double _pt(Object? value) => _mm(value) * PdfPageFormat.mm;
+
+  static String? issuedLayoutId(Map<String, dynamic> receipt) =>
+      _object(_object(receipt['layout'])['layout'])['id']?.toString();
+
+  bool supports(String layoutId, String paperFormat) {
+    final design = _spec['source_design'];
+    final issuedDesign = _object(
+      _object(_receipt['layout'])['layout'],
+    )['source_design'];
+    final width = designs[design];
+    final paper = _object(_spec['paper']);
+    final features = _spec['required_features'];
+    return _receipt['schema_version'] == '1.0' &&
+        _receipt['state'] == 'ready' &&
+        issuedLayoutId(_receipt) == layoutId &&
+        _spec['contract'] == 'eazyerp.receipt-layout' &&
+        _spec['contract_version'] == 1 &&
+        _spec['state'] == 'available' &&
+        (issuedDesign == null || issuedDesign == design) &&
+        width != null &&
+        _spec['design_version'] == '$design@1' &&
+        paperFormat == 'thermal_${width}mm' &&
+        paper['profile'] == 'thermal-$width' &&
+        paper['paper_width_mm'] == width &&
+        features is List &&
+        features.every(_features.contains);
+  }
+
+  Future<Uint8List> pdf(
+    Future<Uint8List?> Function(Map<String, dynamic>) loadAsset,
+  ) async {
+    try {
+      await Future.wait(
+        _objects(_spec['assets']).map((asset) async {
+          final id = asset['id'] as String;
+          final bytes = await loadAsset(asset);
+          if (bytes == null) {
+            if (asset['required'] == true) {
+              throw const FormatException(
+                'Required receipt asset unavailable.',
+              );
+            }
+            return;
+          }
+          if (asset['kind'] == 'font') {
+            final family = 'Receipt-${sha256.convert(bytes)}';
+            final loading = _fonts.putIfAbsent(family, () async {
+              final loader = FontLoader(family)
+                ..addFont(Future.value(ByteData.sublistView(bytes)));
+              await loader.load();
+            });
+            try {
+              await loading;
+            } catch (_) {
+              _fonts.remove(family);
+              rethrow;
+            }
+            _families[id] = family;
+          } else {
+            _pdfImages[id] = pw.MemoryImage(bytes);
+          }
+        }),
+      );
+      final symbol = _object(_money['symbol']);
+      if (symbol['type'] == 'image') {
+        final id = symbol['asset_id'] as String;
+        final codec = await ui.instantiateImageCodec(
+          _pdfImages[id] is pw.MemoryImage
+              ? (_pdfImages[id] as pw.MemoryImage).bytes
+              : throw const FormatException(
+                  'Receipt currency symbol unavailable.',
+                ),
+        );
+        try {
+          _inlineImages[id] = (await codec.getNextFrame()).image;
+        } finally {
+          codec.dispose();
+        }
+      }
+      final paper = _object(_spec['paper']);
+      final margins = _edges(paper['margins_mm']);
+      final width = _pt(paper['paper_width_mm']);
+      final printable = math.min(
+        _pt(paper['printable_width_mm']),
+        width - margins.horizontal,
+      );
+      if (printable <= 0) throw const FormatException('Invalid receipt width.');
+      final widget = await _draw(
+        _object(_spec['layout']),
+        printable,
+        _object(_spec['values']),
+      );
+      final document = pw.Document();
+      document.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat(width, double.infinity),
+          margin: margins,
+          build: (_) => pw.Align(
+            alignment: pw.Alignment.topCenter,
+            child: pw.SizedBox(width: printable, child: widget),
+          ),
+        ),
+      );
+      return await document.save();
+    } finally {
+      for (final image in _inlineImages.values) {
+        image.dispose();
+      }
+      _inlineImages.clear();
+    }
+  }
+
+  static pw.EdgeInsets _edges(Object? value) {
+    final edges = _object(value);
+    return pw.EdgeInsets.fromLTRB(
+      _pt(edges['left']),
+      _pt(edges['top']),
+      _pt(edges['right']),
+      _pt(edges['bottom']),
+    );
+  }
+
+  static Object? _value(_Json scope, Object? path) {
+    Object? current = scope;
+    for (final key in (path as String).split('.')) {
+      current = _object(current)[key];
+    }
+    return current;
+  }
+
+  static bool _present(Object? value) =>
+      value != null &&
+      value != false &&
+      value != '' &&
+      (value is! List || value.isNotEmpty);
+
+  static pw.Alignment _alignment(Object? align) => switch (align) {
+    'right' => pw.Alignment.topRight,
+    'center' => pw.Alignment.topCenter,
+    _ => pw.Alignment.topLeft,
+  };
+
+  Future<pw.Widget> _children(
+    Object? children,
+    double width,
+    _Json scope,
+  ) async => pw.Column(
+    crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+    children: await Future.wait(
+      _objects(children).map((child) => _draw(child, width, scope)),
+    ),
+  );
+
+  Future<pw.Widget> _draw(_Json node, double width, _Json scope) async {
+    final condition = _object(node['visible_if']);
+    if (condition.containsKey('present') &&
+            !_present(_value(scope, condition['present'])) ||
+        condition.containsKey('absent') &&
+            _present(_value(scope, condition['absent']))) {
+      return pw.SizedBox();
+    }
+    final padding = _edges(node['padding_mm']);
+    final margin = _edges(node['margin_mm']);
+    final inner = width - padding.horizontal - margin.horizontal;
+    if (inner <= 0) throw const FormatException('Invalid receipt node width.');
+    pw.Widget content;
+    switch (node['type']) {
+      case 'stack':
+      case 'box':
+        content = await _children(node['children'], inner, scope);
+      case 'row':
+        final cells = _objects(node['cells']).toList();
+        final ordered = node['direction'] == 'rtl' ? cells.reversed : cells;
+        content = pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: await Future.wait(
+            ordered.map((cell) async {
+              final size = inner * _mm(cell['width_pct']) / 100;
+              final inset = _edges(cell['padding_mm']);
+              final children = _objects(cell['children'])
+                  .map(
+                    (child) => <String, dynamic>{
+                      'align': cell['align'],
+                      ...child,
+                    },
+                  )
+                  .toList();
+              return pw.SizedBox(
+                width: size,
+                child: pw.Padding(
+                  padding: inset,
+                  child: await _children(
+                    children,
+                    size - inset.horizontal,
+                    scope,
+                  ),
+                ),
+              );
+            }),
+          ),
+        );
+      case 'repeat':
+        final values = _value(scope, node['source']);
+        if (values is! List)
+          throw const FormatException('Invalid receipt repeat source.');
+        content = pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: await Future.wait(
+            values.map(
+              (value) => _children(node['children'], inner, {
+                ...scope,
+                node['as'] as String: value,
+              }),
+            ),
+          ),
+        );
+      case 'text':
+        content = await _text(node, inner, scope);
+      case 'separator':
+        final thickness = _pt(node['thickness_mm']);
+        content = pw.SizedBox(
+          width: inner,
+          height: thickness,
+          child: pw.CustomPaint(
+            painter: (canvas, size) {
+              final step = node['style'] == 'solid' ? inner : thickness * 5;
+              final length = node['style'] == 'dotted' ? thickness : step * .65;
+              canvas.setFillColor(PdfColors.black);
+              for (var x = 0.0; x < inner; x += step) {
+                canvas.drawRect(
+                  x,
+                  0,
+                  math.min(
+                    inner - x,
+                    node['style'] == 'solid' ? inner : length,
+                  ),
+                  thickness,
+                );
+              }
+              canvas.fillPath();
+            },
+          ),
+        );
+      case 'spacer':
+        content = pw.SizedBox(height: _pt(node['height_mm']));
+      case 'image':
+        final image = _pdfImages[node['asset_id']];
+        final maxWidth = node['max_width_mm'] == null
+            ? inner
+            : math.min(inner, _pt(node['max_width_mm']));
+        content = image == null
+            ? pw.SizedBox()
+            : pw.Align(
+                alignment: _alignment(node['align']),
+                child: pw.SizedBox(
+                  width: maxWidth,
+                  height: _pt(node['height_mm']),
+                  child: pw.Image(
+                    image,
+                    fit: switch (node['fit']) {
+                      'fill' => pw.BoxFit.fill,
+                      'cover' => pw.BoxFit.cover,
+                      'none' => pw.BoxFit.none,
+                      'scale-down' => pw.BoxFit.scaleDown,
+                      _ => pw.BoxFit.contain,
+                    },
+                  ),
+                ),
+              );
+      case 'qr':
+        content = _qr(node, inner);
+      case 'barcode':
+        if (_spec['contract'] == 'connector-provisional-layout') {
+          throw const FormatException('Barcode in provisional receipt layout.');
+        }
+        content = _barcode(node, inner, scope);
+      default:
+        throw const FormatException('Unsupported receipt layout node.');
+    }
+    content = pw.Padding(padding: padding, child: content);
+    if (node['type'] == 'box') {
+      final border = _object(node['border']);
+      final line = _pt(border['thickness_mm']);
+      final radius = _pt(border['radius_mm']);
+      content = pw.Stack(
+        children: [
+          content,
+          pw.Positioned.fill(
+            child: pw.CustomPaint(
+              painter: (canvas, size) {
+                if (size.x <= line || size.y <= line) return;
+                canvas
+                  ..saveContext()
+                  ..setStrokeColor(PdfColors.black)
+                  ..setLineWidth(line)
+                  ..setLineDashPattern(switch (border['style']) {
+                    'dashed' => [line * 3, line * 2],
+                    'dotted' => [line, line * 2],
+                    _ => [],
+                  });
+                final w = size.x - line;
+                final h = size.y - line;
+                if (radius > 0) {
+                  final corner = math.min(radius, math.min(w, h) / 2);
+                  canvas.drawRRect(line / 2, line / 2, w, h, corner, corner);
+                } else {
+                  canvas.drawRect(line / 2, line / 2, w, h);
+                }
+                canvas
+                  ..strokePath()
+                  ..restoreContext();
+              },
+            ),
+          ),
+        ],
+      );
+    }
+    return pw.Padding(padding: margin, child: content);
+  }
+
+  pw.Widget _barcode(_Json node, double width, _Json scope) {
+    final data = _value(scope, node['value']);
+    if (node['format'] != 'code128' || data is! String || data.isEmpty) {
+      throw const FormatException('Invalid receipt barcode.');
+    }
+    final barcode = Barcode.code128();
+    final unit = barcode
+        .make(data, width: 1, height: 1, drawText: false)
+        .whereType<BarcodeBar>()
+        .map((bar) => bar.width)
+        .reduce(math.min);
+    final modules = 1 / unit + 20;
+    final maxWidth = math.min(width, _pt(node['max_width_mm']));
+    final module = math.min(_pt(node['module_width_mm']), maxWidth / modules);
+    final size = module * modules;
+    return pw.Align(
+      alignment: _alignment(node['align']),
+      child: pw.BarcodeWidget(
+        data: data,
+        barcode: barcode,
+        width: size,
+        height: _pt(node['height_mm']),
+        padding: pw.EdgeInsets.symmetric(horizontal: 10 * module),
+        drawText: node['show_text'] == true,
+        backgroundColor: PdfColors.white,
+      ),
+    );
+  }
+
+  pw.Widget _qr(_Json node, double width) {
+    final payload = _object(_receipt['fiscal'])['qr_payload'];
+    if (node['source'] != 'fiscal.qr_payload' ||
+        payload is! String ||
+        payload.isEmpty) {
+      throw const FormatException('Issued QR payload unavailable.');
+    }
+    final barcode = Barcode.qrCode(
+      errorCorrectLevel: switch (node['error_correction']) {
+        'L' => BarcodeQRCorrectionLevel.low,
+        'M' => BarcodeQRCorrectionLevel.medium,
+        'Q' => BarcodeQRCorrectionLevel.quartile,
+        'H' => BarcodeQRCorrectionLevel.high,
+        _ => throw const FormatException('Invalid QR correction level.'),
+      },
+    );
+    final module = barcode
+        .make(payload, width: 1, height: 1)
+        .whereType<BarcodeBar>()
+        .map((bar) => bar.width)
+        .reduce(math.min);
+    final size = math.min(width, _pt(node['size_mm']));
+    final quiet =
+        size *
+        module *
+        _mm(node['quiet_zone_modules']) /
+        (1 + 2 * module * _mm(node['quiet_zone_modules']));
+    return pw.Align(
+      alignment: _alignment(node['align']),
+      child: pw.BarcodeWidget(
+        data: payload,
+        barcode: barcode,
+        width: size,
+        height: size,
+        padding: pw.EdgeInsets.all(quiet),
+        drawText: false,
+        backgroundColor: PdfColors.white,
+      ),
+    );
+  }
+
+  String _family(String script, bool bold) {
+    final fonts = _object(_typography['fonts']);
+    final assets = _object(_object(fonts[script])['assets']);
+    final id = bold ? assets['bold'] ?? assets['regular'] : assets['regular'];
+    return _families[id] ??
+        (throw const FormatException('Receipt font unavailable.'));
+  }
+
+  Future<pw.Widget> _text(_Json node, double width, _Json scope) async {
+    final spans = <InlineSpan>[];
+    final placeholders = <PlaceholderDimensions>[];
+    final images = <ui.Image>[];
+    final color = int.parse(
+      (_typography['color'] as String).substring(1),
+      radix: 16,
+    );
+
+    for (final token in _objects(node['content'])) {
+      final money = token.containsKey('money');
+      final value =
+          token['literal'] ??
+          _value(scope, money ? token['money'] : token['value']);
+      if (value == null) continue;
+      if (value is! String && value is! num) {
+        throw const FormatException('Invalid receipt text value.');
+      }
+      final bold =
+          (money ? _money['weight'] ?? node['weight'] : node['weight']) ==
+          'bold';
+      final arabic = _family('arabic', bold);
+      final latin = _family('latin', bold);
+      final preferred = money ? _money['font'] : node['font'];
+      void addText(String text, {bool numeric = false}) {
+        final arabicRuns = !numeric && preferred != 'latin';
+        var offset = 0;
+        void addRun(String run, String family) {
+          if (run.isEmpty) return;
+          spans.add(
+            TextSpan(
+              text: run,
+              style: TextStyle(
+                fontFamily: family,
+                fontFamilyFallback: [family == latin ? arabic : latin],
+                fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+              ),
+            ),
+          );
+        }
+
+        if (arabicRuns) {
+          for (final match in _arabic.allMatches(text)) {
+            addRun(text.substring(offset, match.start), latin);
+            addRun(match.group(0)!, arabic);
+            offset = match.end;
+          }
+        }
+        addRun(text.substring(offset), latin);
+      }
+
+      if (money) {
+        final symbol = _object(_money['symbol']);
+        final direction = _money['direction'] == 'rtl' ? '\u2067' : '\u2066';
+        final separator = (_money['separator'] as String).replaceAll(
+          ' ',
+          _money['no_wrap'] == true ? '\u00a0' : ' ',
+        );
+        void addSymbol() {
+          if (symbol['type'] == 'image') {
+            final image = _inlineImages[symbol['asset_id']]!;
+            images.add(image);
+            placeholders.add(
+              PlaceholderDimensions(
+                size: Size(_pt(symbol['width_mm']), _pt(symbol['height_mm'])),
+                alignment: ui.PlaceholderAlignment.middle,
+              ),
+            );
+            spans.add(const WidgetSpan(child: SizedBox.shrink()));
+          } else {
+            addText(symbol['text'] as String);
+          }
+        }
+
+        addText(direction);
+        if (_money['symbol_position'] == 'before') {
+          addSymbol();
+          addText(separator);
+        }
+        addText('\u2066$value\u2069', numeric: true);
+        if (_money['symbol_position'] == 'after') {
+          addText(separator);
+          addSymbol();
+        }
+        addText('\u2069');
+      } else {
+        final direction = token['direction'];
+        final text = direction == null
+            ? value.toString()
+            : '${direction == 'rtl' ? '\u2067' : '\u2066'}$value\u2069';
+        addText(text, numeric: token['role'] == 'numeric');
+      }
+    }
+    if (spans.isEmpty) return pw.SizedBox();
+    final painter = TextPainter(
+      text: TextSpan(
+        children: spans,
+        style: TextStyle(
+          color: Color(0xff000000 | color),
+          fontSize: _mm(node['size_pt'] ?? _typography['base_size_pt']),
+          height: _mm(_typography['line_height']),
+        ),
+      ),
+      textDirection: node['direction'] == 'rtl'
+          ? TextDirection.rtl
+          : TextDirection.ltr,
+      textAlign: switch (node['align']) {
+        'center' => TextAlign.center,
+        'right' => TextAlign.right,
+        _ => TextAlign.left,
+      },
+    )..setPlaceholderDimensions(placeholders);
+    try {
+      painter.layout(minWidth: width, maxWidth: width);
+      if (painter.height <= 0) return pw.SizedBox();
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder)..scale(3);
+      painter.paint(canvas, Offset.zero);
+      final boxes = painter.inlinePlaceholderBoxes ?? [];
+      for (var i = 0; i < boxes.length; i++) {
+        final image = images[i];
+        canvas.drawImageRect(
+          image,
+          Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+          boxes[i].toRect(),
+          Paint()..filterQuality = ui.FilterQuality.medium,
+        );
+      }
+      final picture = recorder.endRecording();
+      try {
+        final image = await picture.toImage(
+          (width * 3).ceil(),
+          (painter.height * 3).ceil(),
+        );
+        try {
+          final data = (await image.toByteData(
+            format: ui.ImageByteFormat.png,
+          ))!;
+          return pw.Image(
+            pw.MemoryImage(
+              data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+            ),
+            width: width,
+            height: painter.height,
+            fit: pw.BoxFit.fill,
+          );
+        } finally {
+          image.dispose();
+        }
+      } finally {
+        picture.dispose();
+      }
+    } finally {
+      painter.dispose();
+    }
+  }
+}

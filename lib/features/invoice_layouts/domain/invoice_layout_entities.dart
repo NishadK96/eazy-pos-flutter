@@ -59,6 +59,11 @@ class OfflineInvoiceLayoutBundle {
   final Map<String, dynamic> manifest;
   final Map<String, Uint8List> assets;
 
+  String get rendererProfile =>
+      (manifest['layout'] as Map?)?['renderer_profile']?.toString() ??
+      manifest['renderer_profile']?.toString() ??
+      '';
+
   String get revision =>
       (manifest['layout'] as Map?)?['revision']?.toString() ?? '';
   String get locationId =>
@@ -89,8 +94,13 @@ class ErpInvoiceLayoutCatalog {
 }
 
 class ErpInvoicePdf {
-  const ErpInvoicePdf({required this.bytes, required this.fileName});
+  const ErpInvoicePdf({
+    required this.bytes,
+    required this.fileName,
+    this.paperWidthMm,
+  });
 
   final Uint8List bytes;
   final String fileName;
+  final int? paperWidthMm;
 }
