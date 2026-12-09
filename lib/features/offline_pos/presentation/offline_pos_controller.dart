@@ -399,12 +399,14 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
 
   Future<void> syncNow() async {
     final current = state.value ?? await future;
+    if (current.syncing) return;
     final context = current.context;
     final pending = current.queue.where((item) => item.pending).toList();
     if (context == null || pending.isEmpty) return;
     state = AsyncData(current.copyWith(syncing: true));
     var queue = [...current.queue];
     try {
+      final token = await _token();
       final retailPending = pending
           .where((item) => item.payload['_kind'] != 'kitchen')
           .toList();
@@ -413,7 +415,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
         final response = await ref
             .read(apiProvider)
             .syncOfflineSales(
-              accessToken: await _token(),
+              accessToken: token,
               contextId: context.id,
               batch: batch.map((item) => item.payload).toList(),
             );
@@ -460,7 +462,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
           final response = await ref
               .read(apiProvider)
               .createSalePayload(
-                accessToken: await _token(),
+                accessToken: token,
                 sell: Map<String, dynamic>.from(record.payload['sell'] as Map),
               );
           final transactionId =
@@ -478,7 +480,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
             );
             final interim = current.copyWith(queue: queue, syncing: true);
             state = AsyncData(interim);
-            await _storage.save(interim);
+            await _storage.saveQueue(interim.queue);
             await ref
                 .read(kitchenPrintingControllerProvider.notifier)
                 .refresh();
@@ -503,7 +505,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
               );
           final interim = current.copyWith(queue: queue, syncing: true);
           state = AsyncData(interim);
-          await _storage.save(interim);
+          await _storage.saveQueue(interim.queue);
         } catch (error) {
           queue[index] = queue[index].copyWith(
             status: queue[index].status == 'print_pending'
@@ -513,12 +515,12 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
           );
           final interim = current.copyWith(queue: queue, syncing: true);
           state = AsyncData(interim);
-          await _storage.save(interim);
+          await _storage.saveQueue(interim.queue);
         }
       }
       final updated = current.copyWith(queue: queue, syncing: false);
       state = AsyncData(updated);
-      await _storage.save(updated);
+      await _storage.saveQueue(updated.queue);
     } catch (_) {
       state = AsyncData(current.copyWith(queue: queue, syncing: false));
       rethrow;
@@ -597,8 +599,9 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
   Future<String> _token() async {
     var token = await ref.read(authControllerProvider.future);
     if (token == 'offline-local-session') {
-      ref.invalidate(authControllerProvider);
-      token = await ref.read(authControllerProvider.future);
+      token = await ref
+          .read(authControllerProvider.notifier)
+          .refreshAccessToken();
     }
     if (token == null || token.isEmpty || token == 'offline-local-session') {
       throw const ApiException('Your session has expired.');

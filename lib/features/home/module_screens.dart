@@ -6811,6 +6811,10 @@ class SyncScreen extends ConsumerWidget {
     final offline = ref.watch(offlinePosControllerProvider);
     final register = ref.watch(cashRegisterControllerProvider).value;
     final offlineState = offline.value;
+    final pendingMessages = {
+      for (final order in offlineState?.queue ?? const [])
+        if (order.pending && order.message != null) order.message!,
+    };
     return PagePad(
       child: ListView(
         children: [
@@ -6885,6 +6889,13 @@ class SyncScreen extends ConsumerWidget {
                   const Text(
                     'A kitchen order reached the server but its ticket has not printed. Check printer routes, then retry sync.',
                     style: TextStyle(color: AppColors.danger),
+                  ),
+                ],
+                for (final message in pendingMessages.take(3)) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    message,
+                    style: const TextStyle(color: AppColors.danger),
                   ),
                 ],
                 const SizedBox(height: 14),
