@@ -1125,7 +1125,13 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         offlineContext.active &&
         offlineContext.locationId == locationId &&
         offlineContext.cashRegisterId == register.id;
-    var saveOffline = _offlineSession;
+    const offlinePreference = 'kitchen_pos_save_sales_offline';
+    final preferences = canSaveLocally
+        ? await SharedPreferences.getInstance()
+        : null;
+    if (!mounted) return;
+    var saveOffline =
+        _offlineSession || (preferences?.getBool(offlinePreference) ?? false);
     final method = await showDialog<PaymentOption>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -1135,10 +1141,23 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             if (canSaveLocally)
               CheckboxListTile(
                 title: const Text('Save this sale offline'),
+                subtitle: const Text('Stays selected until you untick it.'),
                 value: saveOffline,
                 onChanged: _offlineSession
                     ? null
-                    : (value) => setDialogState(() => saveOffline = value == true),
+                    : (value) async {
+                        final enabled = value == true;
+                        setDialogState(() => saveOffline = enabled);
+                        if (!await preferences!.setBool(
+                              offlinePreference,
+                              enabled,
+                            ) &&
+                            mounted) {
+                          _show(
+                            'Could not remember the offline checkout preference.',
+                          );
+                        }
+                      },
               ),
             for (final option in methods)
               SimpleDialogOption(
