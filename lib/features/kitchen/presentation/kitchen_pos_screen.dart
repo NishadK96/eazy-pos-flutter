@@ -576,6 +576,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     String paymentMethod = 'due',
     String? cashRegisterId,
     bool resetOrder = true,
+    void Function(String)? recordTiming,
   }) async {
     final store = ref.read(appStoreProvider);
     final locationId = _locationId(store);
@@ -602,6 +603,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           grossDiscount: _grossDiscount,
           paymentMethod: paymentMethod,
           cashRegisterId: cashRegisterId,
+          onTiming: recordTiming,
         );
     if (!mounted) return sale;
     if (resetOrder) _resetOrder();
@@ -1032,7 +1034,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       final destinations = printers.selectedPrinters;
       // The offline cashier receipt is a single job on the selected SUNMI
       // built-in printer, even if other billing destinations are configured.
-      final builtIn = order.serverId == null && AndroidBluetoothPrinter.supported
+      final builtIn =
+          order.serverId == null && AndroidBluetoothPrinter.supported
           ? destinations
                 .where(
                   (printer) => printer.url == AndroidBluetoothPrinter.sunmiUrl,
@@ -1235,6 +1238,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           paymentMethod: method.code,
           cashRegisterId: register.id,
           resetOrder: false,
+          recordTiming: stopwatch == null ? null : recordTiming,
         );
         if (!mounted) return;
         recordTiming('sale saved offline');
@@ -1338,6 +1342,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             paymentMethod: method.code,
             cashRegisterId: register.id,
             resetOrder: false,
+            recordTiming: stopwatch == null ? null : recordTiming,
           );
           if (!mounted) return;
           recordTiming('sale saved offline');

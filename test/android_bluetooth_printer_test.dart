@@ -1,8 +1,30 @@
+import 'dart:typed_data';
+
+import 'package:printing/printing.dart';
 import 'package:eazy_pos/features/printers/application/android_bluetooth_printer.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  test('PDF encoding preserves distant ink edges and trims trailing paper', () {
+    const width = 16;
+    const height = 80;
+    final rgba = Uint8List(width * height * 4)
+      ..fillRange(0, width * height * 4, 255);
+    rgba.fillRange(0, 3, 0);
+    final bottomRight = (35 * width + width - 1) * 4;
+    rgba.fillRange(bottomRight, bottomRight + 3, 0);
+
+    final encoded = AndroidBluetoothPrinter.encodePdfRaster(
+      PdfRaster(width, height, rgba),
+      width,
+    );
+    expect(encoded.take(8), [0x1d, 0x76, 0x30, 0, 2, 0, 68, 0]);
+    expect(encoded.length, 8 + 2 * 68);
+    expect(encoded[8], 0x80);
+    expect(encoded[8 + 35 * 2 + 1], 0x01);
+  });
+
   test('packs black dots into ESC/POS raster bytes', () {
     final image = img.Image(width: 8, height: 1);
     img.fill(image, color: img.ColorRgb8(255, 255, 255));

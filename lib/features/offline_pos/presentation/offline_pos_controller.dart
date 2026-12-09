@@ -216,6 +216,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     int grossDiscount = 0,
     String paymentMethod = 'due',
     String? cashRegisterId,
+    void Function(String)? onTiming,
   }) async {
     final current = state.value ?? await future;
     final context = current.context;
@@ -374,7 +375,9 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
       queue.add(record);
     }
     final updated = current.copyWith(queue: queue);
-    await _storage.save(updated);
+    onTiming?.call('offline sale prepared');
+    await _storage.saveQueue(updated.queue);
+    onTiming?.call('offline queue persisted');
     state = AsyncData(updated);
     ref.read(appStoreProvider.notifier).addQueuedKitchenSale(sale);
     return sale;

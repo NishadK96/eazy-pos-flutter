@@ -81,8 +81,13 @@ class AndroidBluetoothPrinter {
     final width = format.width < 70 * PdfPageFormat.mm ? 384 : 576;
     final output = BytesBuilder(copy: false)..add([0x1b, 0x40]);
     var pages = 0;
+    var encodingUs = 0;
     await for (final page in Printing.raster(pdf, dpi: 203)) {
-      output.add(_encodePdfRaster(page, width));
+      final beforeEncoding = timing?.elapsedMicroseconds;
+      output.add(encodePdfRaster(page, width));
+      if (beforeEncoding != null) {
+        encodingUs += timing!.elapsedMicroseconds - beforeEncoding;
+      }
       pages++;
     }
     if (pages == 0) throw StateError('The receipt has no printable pages.');
@@ -95,7 +100,7 @@ class AndroidBluetoothPrinter {
       if (!sunmi) ...[0x1d, 0x56, 0x00],
     ]);
     final bytes = output.takeBytes();
-    final rasterMs = timing?.elapsedMilliseconds;
+    final preparationUs = timing?.elapsedMicroseconds;
     final printed = await _channel.invokeMethod<bool>('printBytes', {
       'transport': sunmi ? 'sunmi' : (usb ? 'usb' : 'bluetooth'),
       'address': address,
@@ -103,27 +108,47 @@ class AndroidBluetoothPrinter {
     });
     if (timing != null) {
       debugPrint(
-        'EazyPosSunmi | raster and encode ${rasterMs}ms | '
-        'native submission ${timing.elapsedMilliseconds - rasterMs!}ms | '
+        'EazyPosSunmi | PDF raster ${(preparationUs! - encodingUs) ~/ 1000}ms | '
+        'thermal encoding ${encodingUs ~/ 1000}ms | '
+        'native submission ${(timing.elapsedMicroseconds - preparationUs) ~/ 1000}ms | '
         'pages=$pages bytes=${bytes.length} accepted=${printed == true}',
       );
     }
     return printed == true;
   }
 
-  static Uint8List _encodePdfRaster(PdfRaster page, int targetWidth) {
+  @visibleForTesting
+  static Uint8List encodePdfRaster(PdfRaster page, int targetWidth) {
     var pixels = page.pixels;
     var width = page.width;
     var height = page.height;
+    const boundsCutoff = 0.96 * 255;
+    var bottom = height - 1;
+    while (bottom >= 0) {
+      final row = bottom * width * 4;
+      var x = 0;
+      while (x < width && !_isInk(pixels, row + x * 4, boundsCutoff)) {
+        x++;
+      }
+      if (x < width) break;
+      bottom--;
+    }
+
     var left = width;
     var right = -1;
-    var bottom = -1;
-    for (var y = 0, offset = 0; y < height; y++) {
-      for (var x = 0; x < width; x++, offset += 4) {
-        if (_isInk(pixels, offset, 0.96 * 255)) {
-          if (x < left) left = x;
-          if (x > right) right = x;
-          bottom = y;
+    for (var y = bottom; y >= 0 && (left > 0 || right < width - 1); y--) {
+      final row = y * width * 4;
+      // Only scan outside the ink bounds we have already found.
+      for (var x = 0; x < left; x++) {
+        if (_isInk(pixels, row + x * 4, boundsCutoff)) {
+          left = x;
+          break;
+        }
+      }
+      for (var x = width - 1; x > right; x--) {
+        if (_isInk(pixels, row + x * 4, boundsCutoff)) {
+          right = x;
+          break;
         }
       }
     }
@@ -171,12 +196,14 @@ class AndroidBluetoothPrinter {
     });
   }
 
-  static bool _isInk(Uint8List pixels, int offset, double cutoff) =>
-      pixels[offset + 3] >= 128 &&
-      (pixels[offset] * 0.299 +
-              pixels[offset + 1] * 0.587 +
-              pixels[offset + 2] * 0.114) <
-          cutoff;
+  static bool _isInk(Uint8List pixels, int offset, double cutoff) {
+    if (pixels[offset + 3] < 128) return false;
+    final red = pixels[offset];
+    final green = pixels[offset + 1];
+    final blue = pixels[offset + 2];
+    if (red == green && red == blue) return red < cutoff;
+    return red * 0.299 + green * 0.587 + blue * 0.114 < cutoff;
+  }
 
   /// Removes the unused fixed-height PDF area below the last visible element.
   ///
