@@ -622,12 +622,14 @@ class Api {
     return CashRegisterSummary.fromJson(_map(payload['summary']));
   }
 
-  Future<List<Map<String, dynamic>>> productCatalogRows(String accessToken) {
-    final uri = Uri.parse(
-      ApiEndPoints.productsUrl,
-    ).replace(queryParameters: const {'per_page': '-1'});
-    return _getDataList(uri, accessToken, 'products');
-  }
+  Future<List<Map<String, dynamic>>> productCatalogRows(String accessToken) =>
+      _getAllPages(
+        Uri.parse(ApiEndPoints.productsUrl).replace(
+          queryParameters: const {'per_page': '25'},
+        ),
+        accessToken,
+        'products',
+      );
 
   List<Product> decodeCatalogProducts(List<Map<String, dynamic>> rows) =>
       rows.map(_productFromJson).toList(growable: false);
