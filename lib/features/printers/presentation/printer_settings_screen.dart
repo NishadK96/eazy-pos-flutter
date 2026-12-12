@@ -841,16 +841,24 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
     final selectedTemplate = ref.watch(selectedOfflineInvoiceTemplateProvider);
     final layouts = ref.watch(invoiceLayoutControllerProvider);
     final controller = ref.read(invoiceLayoutControllerProvider.notifier);
-    final offlineContext = ref.watch(offlinePosControllerProvider).value?.context;
-    final locationId = offlineContext?.active == true
-        ? offlineContext?.locationId
-        : layouts.value?.locationId;
-    final locations = ref.watch(appStoreProvider.select((store) => store.locations));
-    final branchName = locations.where((location) => location.id == locationId)
-        .firstOrNull?.name ?? locationId;
-    final cached = locationId == null
+    final offlineContext = ref
+        .watch(offlinePosControllerProvider)
+        .value
+        ?.context;
+    final locationId = offlineContext?.locationId ?? layouts.value?.locationId;
+    final locations = ref.watch(
+      appStoreProvider.select((store) => store.locations),
+    );
+    final branchName =
+        locations
+            .where((location) => location.id == locationId)
+            .firstOrNull
+            ?.name ??
+        locationId;
+    final cachedState = locationId == null
         ? null
-        : ref.watch(offlineProvisionalLayoutsProvider(locationId)).value;
+        : ref.watch(offlineProvisionalLayoutsProvider(locationId));
+    final cached = cachedState?.value;
     final selectedTemplateId = cached == null
         ? selectedTemplate.asData?.value
         : cached.$2 ?? (locationId == layouts.value?.locationId
@@ -948,6 +956,13 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                 ),
               ),
             ),
+            if (_expanded && cachedState?.asData?.value.$1.isEmpty == true)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  'No ERP layouts are cached for this location. Prepare offline mode while connected to download them, or choose a bundled template below.',
+                ),
+              ),
             if (_expanded && locationId != null && cached != null && cached.$1.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),

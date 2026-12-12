@@ -40,11 +40,8 @@ final selectedOfflineInvoiceTemplateProvider = FutureProvider<String>((ref) {
 
 final offlineProvisionalLayoutsProvider = FutureProvider.family<
     (List<ErpInvoiceLayout>, String?), String>((ref, locationId) async {
-  final catalog = ref.watch(invoiceLayoutControllerProvider).value;
   final repository = ref.watch(offlineInvoiceLayoutRepositoryProvider);
-  final scoped = catalog?.locationId == locationId && catalog?.documentType == 'pos'
-      ? catalog
-      : await repository.loadCatalog(locationId, 'pos');
+  final scoped = await repository.loadCatalog(locationId, 'pos');
   final layouts = <ErpInvoiceLayout>[];
   for (final layout in scoped?.layouts ?? const <ErpInvoiceLayout>[]) {
     final bundle = await repository.loadLayout(locationId, 'pos', layout.id);
@@ -98,6 +95,19 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
   Future<void> refresh() async {
     state = const AsyncLoading();
     state = await AsyncValue.guard(_load);
+  }
+
+  Future<void> downloadOfflinePosLayouts(String locationId) async {
+    final catalog = await _authorized(
+      (token) => ref
+          .read(apiProvider)
+          .invoiceLayouts(
+            accessToken: token,
+            locationId: locationId,
+            documentType: 'pos',
+          ),
+    );
+    await _cacheOfflineLayouts(catalog);
   }
 
   Future<List<ErpInvoiceDesign>> designs() => _authorized(
@@ -1089,6 +1099,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     } catch (_) {
       // Refreshing offline caches is best effort and must never block normal
       // online layout or printing flows.
+    }
+    if (catalog.documentType == 'pos') {
+      ref.invalidate(offlineProvisionalLayoutsProvider(catalog.locationId));
     }
   }
 

@@ -6911,6 +6911,27 @@ class SyncScreen extends ConsumerWidget {
                                       locationId: register.locationId,
                                       cashRegisterId: register.id,
                                     );
+                                try {
+                                  await ref
+                                      .read(
+                                        invoiceLayoutControllerProvider
+                                            .notifier,
+                                      )
+                                      .downloadOfflinePosLayouts(
+                                        register.locationId,
+                                      );
+                                } catch (_) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Offline sales are ready. ERP layouts could not be downloaded for this location.',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  return;
+                                }
                                 if (context.mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(
