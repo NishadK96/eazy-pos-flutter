@@ -6920,12 +6920,12 @@ class SyncScreen extends ConsumerWidget {
                                       .downloadOfflinePosLayouts(
                                         register.locationId,
                                       );
-                                } catch (_) {
+                                } catch (error) {
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
+                                      SnackBar(
                                         content: Text(
-                                          'Offline sales are ready. ERP layouts could not be downloaded for this location.',
+                                          'Offline sales are ready. Layout download for location ${register.locationId} failed. $error',
                                         ),
                                       ),
                                     );
@@ -6952,6 +6952,31 @@ class SyncScreen extends ConsumerWidget {
                       icon: const Icon(Icons.offline_bolt_outlined),
                       label: const Text('Prepare offline mode'),
                     ),
+                    if (offlineState?.ready == true)
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.cloud_done_outlined),
+                        label: const Text('Use online checkout'),
+                        onPressed: () async {
+                          try {
+                            await ref
+                                .read(offlinePosControllerProvider.notifier)
+                                .resumeOnlineCheckout();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Online checkout selected.'),
+                                ),
+                              );
+                            }
+                          } catch (error) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(error.toString())),
+                              );
+                            }
+                          }
+                        },
+                      ),
                     OutlinedButton.icon(
                       onPressed:
                           offlineState?.pendingCount == 0 ||

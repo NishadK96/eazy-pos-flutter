@@ -97,7 +97,11 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     state = await AsyncValue.guard(_load);
   }
 
-  Future<void> downloadOfflinePosLayouts(String locationId) async {
+  Future<int> downloadOfflinePosLayouts(String locationId) async {
+    final auth = ref.read(authControllerProvider.notifier);
+    if (ref.read(authControllerProvider).asData?.value == 'offline-local-session') {
+      await auth.refreshAccessToken();
+    }
     final catalog = await _authorized(
       (token) => ref
           .read(apiProvider)
@@ -108,6 +112,15 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
           ),
     );
     await _cacheOfflineLayouts(catalog);
+    final provider = offlineProvisionalLayoutsProvider(locationId);
+    ref.invalidate(provider);
+    final (layouts, _) = await ref.read(provider.future);
+    if (layouts.isEmpty) {
+      throw const ApiException(
+        'ERP returned no supported offline layouts with all required assets for this location.',
+      );
+    }
+    return layouts.length;
   }
 
   Future<List<ErpInvoiceDesign>> designs() => _authorized(
@@ -976,6 +989,12 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         .where(
           (layout) =>
               layout.offlineSupported ||
+              (catalog.documentType == 'pos' &&
+                  const {
+                    'arabic-compact',
+                    'arabic-simple-80mm',
+                    'sup-bilingual-aren-80mm',
+                  }.contains(layout.design)) ||
               (const bool.fromEnvironment('CONNECTOR_RECEIPT_PILOT') &&
                   catalog.documentType == 'pos' &&
                   layout.id ==
@@ -1006,10 +1025,8 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
               final revision =
                   (manifest['layout'] as Map?)?['revision']?.toString() ?? '';
               final provisional = manifest['provisional_render'];
-              final provisionalAssets = layout.offlineSupported &&
-                      provisional is Map &&
-                      provisional['contract'] == 'connector-provisional-layout' &&
-                      provisional['contract_version'] == 1
+              final provisionalAssets = _isSupportedProvisional(provisional) &&
+                      provisional is Map
                   ? _descriptorList(provisional['assets'])
                   : const <Map<String, dynamic>>[];
               bool matchesAsset(Map<String, dynamic> asset, Uint8List? bytes) =>

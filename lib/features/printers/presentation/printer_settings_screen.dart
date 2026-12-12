@@ -956,6 +956,26 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                 ),
               ),
             ),
+            if (_expanded && locationId != null)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.download_outlined),
+                  label: const Text('Download offline ERP layouts'),
+                  onPressed: () async {
+                    try {
+                      final count = await controller.downloadOfflinePosLayouts(locationId);
+                      if (context.mounted) {
+                        PrinterSettingsScreen._message(context, '$count ERP layout(s) available offline.');
+                      }
+                    } catch (error) {
+                      if (context.mounted) {
+                        PrinterSettingsScreen._message(context, error.toString());
+                      }
+                    }
+                  },
+                ),
+              ),
             if (_expanded && cachedState?.asData?.value.$1.isEmpty == true)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
