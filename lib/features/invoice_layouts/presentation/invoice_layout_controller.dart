@@ -41,13 +41,8 @@ final offlineProvisionalLayoutsProvider =
       ref,
       locationId,
     ) async {
-      final catalog = ref.watch(invoiceLayoutControllerProvider).value;
       final repository = ref.watch(offlineInvoiceLayoutRepositoryProvider);
-      final scoped =
-          await repository.loadCatalog(locationId, 'pos') ??
-          (catalog?.locationId == locationId && catalog?.documentType == 'pos'
-              ? catalog
-              : null);
+      final scoped = await repository.loadCatalog(locationId, 'pos');
       final layouts = <ErpInvoiceLayout>[];
       for (final layout in scoped?.layouts ?? const <ErpInvoiceLayout>[]) {
         final bundle = await repository.loadLayout(
@@ -973,6 +968,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     } catch (_) {
       // Refreshing offline caches is best effort and must never block normal
       // online layout or printing flows.
+    }
+    if (catalog.documentType == 'pos') {
+      ref.invalidate(offlineProvisionalLayoutsProvider(catalog.locationId));
     }
   }
 

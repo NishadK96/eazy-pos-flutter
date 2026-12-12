@@ -1,0 +1,27 @@
+name: Build Eazy POS web preview
+
+on:
+  push:
+    branches: [codex/android-sunmi-offline]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.3'
+          cache: true
+      - run: flutter pub get
+      - name: Build web application
+        run: flutter build web --release --no-pub --dart-define=EAZYERP_BASE_URL=https://eazyerp.co --dart-define=use_bidi=false --dart-define=use_arabic=true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Eazy-POS-Web-${{ github.run_number }}
+          path: build/web
+          if-no-files-found: error
