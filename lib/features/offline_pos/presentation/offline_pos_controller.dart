@@ -236,6 +236,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     int grossDiscount = 0,
     String paymentMethod = 'due',
     String? cashRegisterId,
+    bool printKitchenTicketOnSync = true,
   }) async {
     final current = state.value ?? await future;
     final context = current.context;
@@ -355,6 +356,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
       createdAt: now,
       payload: {
         '_kind': 'kitchen',
+        if (!printKitchenTicketOnSync) '_skip_kitchen_print': true,
         'sell': sell,
         '_snapshot': {
           'total': total,
@@ -474,7 +476,9 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
             );
           }
           final isDraft = (record.payload['sell'] as Map)['status'] == 'draft';
-          if (!isDraft) {
+          final shouldPrint = !isDraft &&
+              record.payload['_skip_kitchen_print'] != true;
+          if (shouldPrint) {
             queue[index] = queue[index].copyWith(
               status: 'print_pending',
               message: 'Order saved; kitchen printing pending.',

@@ -604,6 +604,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     String paymentMethod = 'due',
     String? cashRegisterId,
     bool resetOrder = true,
+    bool printKitchenTicketOnSync = true,
   }) async {
     final store = ref.read(appStoreProvider);
     final locationId = _locationId(store);
@@ -630,6 +631,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           grossDiscount: _grossDiscount,
           paymentMethod: paymentMethod,
           cashRegisterId: cashRegisterId,
+          printKitchenTicketOnSync: printKitchenTicketOnSync,
         );
     if (!mounted) return sale;
     if (resetOrder) _resetOrder();
@@ -1189,6 +1191,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       ),
     );
     if (method == null || !mounted) return;
+    bool shouldPrintCustomerBill() =>
+        printCustomerBill &&
+        ref.read(printerControllerProvider).settings.posPrintingEnabled;
+
     final stopwatch = checkoutTimingEnabled ? (Stopwatch()..start()) : null;
     final timing = <String>[];
     void recordTiming(String stage) {
@@ -1211,10 +1217,12 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           paymentMethod: method.code,
           cashRegisterId: register.id,
           resetOrder: false,
+          printKitchenTicketOnSync: sendToKitchen &&
+              ref.read(printerControllerProvider).settings.posPrintingEnabled,
         );
         if (!mounted) return;
         recordTiming('sale saved offline');
-        if (printCustomerBill) unawaited(_printSavedOrderBill(sale));
+        if (shouldPrintCustomerBill()) unawaited(_printSavedOrderBill(sale));
         _resetOrder();
         return;
       }
@@ -1335,7 +1343,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           ? ' reason=$reason'
           : '';
       recordTiming('receipt state=$receiptState$reasonSuffix');
-      if (sendToKitchen) {
+      if (sendToKitchen &&
+          ref.read(printerControllerProvider).settings.posPrintingEnabled) {
         unawaited(
           _processKitchenPrintingInBackground(
             transactionId,
@@ -1349,7 +1358,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         _show('Payment saved. Receipt pending. Reprint from Sales when ready.');
       } else if (issuedReceipt?['state'] == 'failed') {
         _show('Payment saved. The official receipt needs review.');
-      } else if (printCustomerBill) {
+      } else if (shouldPrintCustomerBill()) {
         await _printBill(
           paymentMethod: method.code,
           issuedReceipt: issuedReceipt,
@@ -1380,10 +1389,12 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             paymentMethod: method.code,
             cashRegisterId: register.id,
             resetOrder: false,
+            printKitchenTicketOnSync: sendToKitchen &&
+                ref.read(printerControllerProvider).settings.posPrintingEnabled,
           );
           if (!mounted) return;
           recordTiming('sale saved offline');
-          if (printCustomerBill) unawaited(_printSavedOrderBill(sale));
+          if (shouldPrintCustomerBill()) unawaited(_printSavedOrderBill(sale));
           _resetOrder();
         } catch (queueError) {
           if (mounted) {
