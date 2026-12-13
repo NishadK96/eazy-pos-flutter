@@ -402,14 +402,22 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     return sale;
   }
 
-  Future<void> syncNow() async {
+  Future<void> syncNow({bool retryKitchenPrints = false}) async {
     final current = state.value ?? await future;
+    if (current.syncing) return;
     final context = current.context;
-    final pending = current.queue.where((item) => item.pending).toList();
+    final pending = current.queue
+        .where(
+          (item) =>
+              item.pending &&
+              (item.status == 'print_pending') == retryKitchenPrints,
+        )
+        .toList();
     if (context == null || pending.isEmpty) return;
     state = AsyncData(current.copyWith(syncing: true));
     var queue = [...current.queue];
     try {
+      final token = await _token();
       final retailPending = pending
           .where((item) => item.payload['_kind'] != 'kitchen')
           .toList();
@@ -418,7 +426,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
         final response = await ref
             .read(apiProvider)
             .syncOfflineSales(
-              accessToken: await _token(),
+              accessToken: token,
               contextId: context.id,
               batch: batch.map((item) => item.payload).toList(),
             );
@@ -462,30 +470,43 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
         );
         if (index < 0) continue;
         try {
-          final response = await ref
-              .read(apiProvider)
-              .createSalePayload(
-                accessToken: await _token(),
-                sell: Map<String, dynamic>.from(record.payload['sell'] as Map),
-              );
-          final transactionId =
-              '${response['transaction_id'] ?? response['server_transaction_id'] ?? response['id'] ?? ''}';
+          final sell = Map<String, dynamic>.from(record.payload['sell'] as Map);
+          var transactionId = record.serverId;
+          String? invoiceNo;
+          if (transactionId == null || transactionId.isEmpty) {
+            // Older print-pending records did not store the ERP ID. Recover it
+            // by retrying with the original idempotent client transaction ID.
+            final response = await ref
+                .read(apiProvider)
+                .createSalePayload(accessToken: token, sell: sell);
+            transactionId =
+                '${response['transaction_id'] ?? response['server_transaction_id'] ?? response['id'] ?? ''}';
+            invoiceNo = response['invoice_no']?.toString();
+          }
           if (transactionId.isEmpty) {
             throw const ApiException(
-              'Kitchen order synced without a transaction ID. Retry with the same order.',
+              'ERP did not return an order ID. Retry with the same order.',
             );
           }
-          final isDraft = (record.payload['sell'] as Map)['status'] == 'draft';
+          final isDraft = sell['status'] == 'draft';
           final shouldPrint = !isDraft &&
               record.payload['_skip_kitchen_print'] != true;
+          queue[index] = queue[index].copyWith(
+            status: shouldPrint ? 'print_pending' : 'synchronized',
+            serverId: transactionId,
+            clearMessage: true,
+          );
+          await _storage.saveQueue(queue);
+          state = AsyncData(current.copyWith(queue: [...queue], syncing: true));
+          ref
+              .read(appStoreProvider.notifier)
+              .applyOfflineSyncOutcome(
+                localSaleId: record.localSaleId,
+                status: SyncStatus.synced,
+                serverId: transactionId,
+                invoiceNo: invoiceNo,
+              );
           if (shouldPrint) {
-            queue[index] = queue[index].copyWith(
-              status: 'print_pending',
-              message: 'Order saved; kitchen printing pending.',
-            );
-            final interim = current.copyWith(queue: queue, syncing: true);
-            state = AsyncData(interim);
-            await _storage.saveQueue(interim.queue);
             await ref
                 .read(kitchenPrintingControllerProvider.notifier)
                 .refresh();
@@ -493,24 +514,15 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
                 .read(kitchenPrintingControllerProvider.notifier)
                 .processTransaction(
                   transactionId,
-                  locationId: context.locationId,
+                  locationId:
+                      sell['location_id']?.toString() ?? context.locationId,
                 );
+            queue[index] = queue[index].copyWith(
+              status: 'synchronized',
+              clearMessage: true,
+            );
+            await _storage.saveQueue(queue);
           }
-          queue[index] = queue[index].copyWith(
-            status: 'synchronized',
-            clearMessage: true,
-          );
-          ref
-              .read(appStoreProvider.notifier)
-              .applyOfflineSyncOutcome(
-                localSaleId: record.localSaleId,
-                status: SyncStatus.synced,
-                serverId: transactionId,
-                invoiceNo: response['invoice_no']?.toString(),
-              );
-          final interim = current.copyWith(queue: queue, syncing: true);
-          state = AsyncData(interim);
-          await _storage.saveQueue(interim.queue);
         } catch (error) {
           queue[index] = queue[index].copyWith(
             status: queue[index].status == 'print_pending'
@@ -604,8 +616,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
   Future<String> _token() async {
     var token = await ref.read(authControllerProvider.future);
     if (token == 'offline-local-session') {
-      ref.invalidate(authControllerProvider);
-      token = await ref.read(authControllerProvider.future);
+      token = await ref.read(authControllerProvider.notifier).refreshAccessToken();
     }
     if (token == null || token.isEmpty || token == 'offline-local-session') {
       throw const ApiException('Your session has expired.');

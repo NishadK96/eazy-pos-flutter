@@ -94,6 +94,7 @@ class OfflineSaleRecord {
     this.revision = 1,
     this.status = 'pending',
     this.message,
+    this.serverId,
   });
 
   factory OfflineSaleRecord.fromJson(Map<String, dynamic> json) =>
@@ -107,6 +108,7 @@ class OfflineSaleRecord {
         revision: (json['revision'] as num?)?.toInt() ?? 1,
         status: '${json['status'] ?? 'pending'}',
         message: json['message']?.toString(),
+        serverId: json['server_id']?.toString(),
       );
 
   final String localSaleId, clientTransactionId, provisionalInvoiceRef, status;
@@ -114,6 +116,7 @@ class OfflineSaleRecord {
   final Map<String, dynamic> payload;
   final int revision;
   final String? message;
+  final String? serverId;
 
   bool get pending =>
       status == 'pending' ||
@@ -123,6 +126,7 @@ class OfflineSaleRecord {
   OfflineSaleRecord copyWith({
     String? status,
     String? message,
+    String? serverId,
     bool clearMessage = false,
   }) => OfflineSaleRecord(
     localSaleId: localSaleId,
@@ -132,6 +136,7 @@ class OfflineSaleRecord {
     payload: payload,
     revision: revision,
     status: status ?? this.status,
+    serverId: serverId ?? this.serverId,
     message: clearMessage ? null : message ?? this.message,
   );
 
@@ -144,6 +149,7 @@ class OfflineSaleRecord {
     'revision': revision,
     'status': status,
     if (message != null) 'message': message,
+    if (serverId != null) 'server_id': serverId,
   };
 }
 
@@ -159,6 +165,10 @@ class OfflinePosState {
   final List<OfflineSaleRecord> queue;
   final bool syncing;
   bool get ready => context?.active == true;
+  int get kitchenPrintCount =>
+      queue.where((item) => item.status == 'print_pending').length;
+  int get awaitingSyncCount => pendingCount - kitchenPrintCount;
+
   int get pendingCount => queue.where((item) => item.pending).length;
 
   OfflinePosState copyWith({
