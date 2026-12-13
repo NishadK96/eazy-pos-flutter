@@ -390,8 +390,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                     required: true,
                   ),
                 ),
-                if (widget.product == null)
-                  cell(_alternateUnits(state.units), span: columns),
+                cell(_alternateUnits(state.units), span: columns),
                 cell(
                   _priceField(
                     _purchase,
@@ -626,8 +625,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                     ],
                   ),
                 ),
-                if (widget.product == null)
-                  SizedBox(width: width, child: _alternateUnits(state.units)),
+                SizedBox(width: width, child: _alternateUnits(state.units)),
                 SizedBox(width: width, child: _field(_weight, 'Weight')),
                 SizedBox(
                   width: width,
@@ -1398,7 +1396,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                 _selectBaseUnit,
                 required: true,
               ),
-              if (widget.product == null) _alternateUnits(state.units),
+              _alternateUnits(state.units),
               _dropdown(
                 'Brand',
                 _brandId,
@@ -1943,6 +1941,26 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
       });
 
   Widget _alternateUnits(List<LookupOption> units) {
+    if (widget.product case final product?) {
+      final byId = {for (final unit in units) unit.id: unit};
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Alternate selling units'),
+          const SizedBox(height: 6),
+          if (product.subUnitIds.isEmpty)
+            const Text('No alternate selling units assigned.'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final id in product.subUnitIds)
+                Chip(label: Text(_savedUnitLabel(id, byId[id]))),
+            ],
+          ),
+        ],
+      );
+    }
     final eligible = _eligibleSubUnits(units).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1973,6 +1991,13 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         ),
       ],
     );
+  }
+
+  String _savedUnitLabel(String id, LookupOption? unit) {
+    final multiplier = unit?.baseUnitMultiplier;
+    return multiplier != null && multiplier.isFinite && multiplier > 0
+        ? '${unit!.name} (×${formatQuantity(multiplier)})'
+        : unit?.name ?? 'Unit #$id';
   }
 
   Widget _dropdown(
