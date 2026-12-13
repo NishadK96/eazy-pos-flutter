@@ -840,6 +840,12 @@ class Api {
                 item['short_name']?.toString() ??
                 '',
             value: _number(item['amount']),
+            baseUnitId: item['base_unit_id']?.toString(),
+            baseUnitMultiplier: double.tryParse(
+              '${item['base_unit_multiplier']}',
+            ),
+            allowDecimal:
+                item['allow_decimal'] == null || _asBool(item['allow_decimal']),
           ),
         )
         .toList(growable: false);
@@ -3532,6 +3538,8 @@ class Api {
                 'product_id': int.parse(line.product.id),
                 'variation_id': int.parse(line.product.variationId),
                 'quantity': line.quantity.toStringAsFixed(4),
+                if (line.sellingUnit case final unit?)
+                  'sub_unit_id': int.parse(unit.id),
                 // Connector sales are finalized from the tax-inclusive unit
                 // price. Sending the exclusive value here makes the backend
                 // calculate a different invoice total for inclusive products.
@@ -3707,6 +3715,25 @@ class Api {
     }
     var result = Map<String, dynamic>.from(rawResult);
     if (result['original'] is Map) result = _map(result['original']);
+    final error = _map(result['error']);
+    final code =
+        (result['code'] ??
+                result['error_code'] ??
+                error['code'] ??
+                result['error'])
+            ?.toString();
+    if (code == 'SUB_UNIT_INVALID') {
+      throw const ApiException(
+        'The selected unit is unavailable for this product. Refresh products and select a valid unit.',
+        statusCode: 422,
+      );
+    }
+    if (code == 'PRICE_EDIT_FORBIDDEN') {
+      throw const ApiException(
+        'You do not have permission to change the selected unit price.',
+        statusCode: 403,
+      );
+    }
     if (result['error'] != null || result['success'] == false) {
       throw ApiException(_apiMessage(result, 'Unable to create sale.'));
     }
@@ -4510,7 +4537,22 @@ class Api {
         '';
     final sku = json['sku']?.toString() ?? '';
     final productTax = _map(json['product_tax']);
+    final rawSubUnits = json['sub_unit_ids'];
+    Object? subUnits = rawSubUnits;
+    if (rawSubUnits is String && rawSubUnits.startsWith('[')) {
+      try {
+        subUnits = jsonDecode(rawSubUnits);
+      } on FormatException {
+        subUnits = null;
+      }
+    }
     return Product(
+      subUnitIds: subUnits is List
+          ? subUnits
+                .map((id) => id.toString())
+                .where((id) => int.tryParse(id) != null)
+                .toList(growable: false)
+          : const [],
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? '',
       nameEn: json['name_en']?.toString() ?? '',
@@ -4850,6 +4892,7 @@ class Api {
             product: product,
             quantity: _number(line['quantity']),
             discount: _money(line['line_discount_amount']),
+            recordedSubUnitId: line['sub_unit_id']?.toString(),
             sellLineId: line['id']?.toString(),
             quantityReturned: _number(line['quantity_returned']),
             saleUnitPriceIncTax: line['unit_price_inc_tax'] == null

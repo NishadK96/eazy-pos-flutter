@@ -59,6 +59,7 @@ class Product {
     this.active = true,
     this.imageUrl = '',
     this.unitId = '',
+    this.subUnitIds = const [],
     this.taxId = '',
     this.nameEn = '',
     this.nameAr = '',
@@ -75,6 +76,7 @@ class Product {
       variationId,
       unitId,
       taxId;
+  final List<String> subUnitIds;
   final String nameEn, nameAr;
   final String imageUrl;
   final int purchasePrice, sellingPrice, minimumStock;
@@ -117,6 +119,7 @@ class Product {
     sellingPriceIncludesTax: sellingPriceIncludesTax,
     unit: unit ?? this.unit,
     unitId: unitId ?? this.unitId,
+    subUnitIds: subUnitIds,
     taxId: taxId ?? this.taxId,
     active: active ?? this.active,
     imageUrl: imageUrl ?? this.imageUrl,
@@ -262,9 +265,18 @@ class SelectedModifier {
 }
 
 class LookupOption {
-  const LookupOption({required this.id, required this.name, this.value});
+  const LookupOption({
+    required this.id,
+    required this.name,
+    this.value,
+    this.baseUnitId,
+    this.baseUnitMultiplier,
+    this.allowDecimal = true,
+  });
   final String id, name;
-  final double? value;
+  final double? value, baseUnitMultiplier;
+  final String? baseUnitId;
+  final bool allowDecimal;
 }
 
 class ProductDraft {
@@ -695,8 +707,15 @@ class CartLine {
     this.saleUnitPriceIncTax,
     this.modifiers = const [],
     this.itemNote = '',
+    this.sellingUnit,
+    this.recordedSubUnitId,
   });
   final Product product;
+  final LookupOption? sellingUnit;
+  final String? recordedSubUnitId;
+  double get unitMultiplier => sellingUnit?.baseUnitMultiplier ?? 1;
+  double get baseQuantity => quantity * unitMultiplier;
+  String get unitLabel => sellingUnit?.name ?? product.unit;
   final double quantity;
   final int discount;
   final int? unitPriceOverride;
@@ -735,7 +754,8 @@ class CartLine {
   double get returnableQuantity =>
       (quantity - quantityReturned).clamp(0, quantity);
   int get returnUnitPrice => saleUnitPriceIncTax ?? unitPrice;
-  int get unitPrice => unitPriceOverride ?? product.sellingPrice;
+  int get unitPrice =>
+      unitPriceOverride ?? (product.sellingPrice * unitMultiplier).round();
   int get subtotal =>
       ((unitPrice +
                   (product.sellingPriceIncludesTax
@@ -767,8 +787,12 @@ class CartLine {
     double? quantityReturned,
     List<SelectedModifier>? modifiers,
     String? itemNote,
+    LookupOption? sellingUnit,
+    bool clearSellingUnit = false,
   }) => CartLine(
     product: product ?? this.product,
+    recordedSubUnitId: recordedSubUnitId,
+    sellingUnit: clearSellingUnit ? null : sellingUnit ?? this.sellingUnit,
     quantity: quantity ?? this.quantity,
     discount: discount ?? this.discount,
     unitPriceOverride: clearUnitPriceOverride

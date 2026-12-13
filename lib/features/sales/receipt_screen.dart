@@ -24,7 +24,8 @@ class _ReceiptScreenState extends ConsumerState<ReceiptScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final sale = ref.watch(appStoreProvider).lastSale;
+    final store = ref.watch(appStoreProvider);
+    final sale = store.lastSale;
     if (sale == null)
       return Scaffold(
         body: Center(
@@ -34,6 +35,25 @@ class _ReceiptScreenState extends ConsumerState<ReceiptScreen> {
           ),
         ),
       );
+    String itemQuantity(CartLine line) {
+      final unit =
+          line.sellingUnit ??
+          store.units
+              .where((unit) => unit.id == line.recordedSubUnitId)
+              .firstOrNull;
+      final multiplier = unit?.baseUnitMultiplier;
+      if (unit == null ||
+          multiplier == null ||
+          !multiplier.isFinite ||
+          multiplier <= 0) {
+        return formatQuantity(line.quantity);
+      }
+      final quantity = line.sellingUnit == null
+          ? line.quantity / multiplier
+          : line.quantity;
+      return '${formatQuantity(quantity)} ${unit.name}';
+    }
+
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -104,7 +124,7 @@ class _ReceiptScreenState extends ConsumerState<ReceiptScreen> {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    '${formatQuantity(line.quantity)} × ${line.product.displayName(context.isArabic)}',
+                                    '${itemQuantity(line)} × ${line.product.displayName(context.isArabic)}',
                                   ),
                                 ),
                                 RiyalAmount(line.total),

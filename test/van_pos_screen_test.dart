@@ -25,6 +25,8 @@ class _VanStore extends AppStore {
         stock: 8,
         minimumStock: 0,
         variationId: '1',
+        unitId: '1',
+        subUnitIds: ['104'],
       ),
     ],
     categories: [],
@@ -39,7 +41,15 @@ class _VanStore extends AppStore {
     locations: [BusinessLocation(id: '7', name: 'Van 7')],
     paymentOptions: [PaymentOption(code: 'cash', label: 'Cash')],
     stockItems: [],
-    units: [],
+    units: [
+      LookupOption(
+        id: '104',
+        name: 'Box',
+        baseUnitId: '1',
+        baseUnitMultiplier: 4,
+        allowDecimal: false,
+      ),
+    ],
     taxes: [],
     brands: [],
   );
@@ -99,15 +109,23 @@ void main() {
       await tester.enterText(find.byType(TextFormField).last, '3.75');
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
-      expect(find.text('1 × SAR 3.75'), findsOneWidget);
+      expect(find.text('1 pc × SAR 3.75'), findsOneWidget);
       await tester.tap(find.byTooltip('Increase quantity'));
       await tester.pumpAndSettle();
-      expect(find.text('2 × SAR 3.75'), findsOneWidget);
+      expect(find.text('2 pc × SAR 3.75'), findsOneWidget);
       await tester.tap(find.text('Price'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Use default price'));
       await tester.pumpAndSettle();
-      expect(find.text('2 × SAR 2.50'), findsOneWidget);
+      expect(find.text('2 pc × SAR 2.50'), findsOneWidget);
+      await tester.tap(find.text('Unit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Box · 4 pc'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 Box × SAR 10.00'), findsOneWidget);
+      await tester.tap(find.byTooltip('Increase quantity'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 Box × SAR 10.00'), findsOneWidget);
       await tester.tap(find.text('Walk-in Customer').first);
       await tester.pumpAndSettle();
       expect(find.text('Add customer'), findsWidgets);

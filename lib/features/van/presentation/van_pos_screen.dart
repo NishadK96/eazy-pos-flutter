@@ -70,7 +70,9 @@ class _VanPosScreenState extends ConsumerState<VanPosScreen> {
   void _change(Product product, double delta, bool allowOverselling) {
     final current = _cart[product.id]?.quantity ?? 0;
     final next = ((current + delta) * 10000).round() / 10000;
-    if (next > product.stock && !allowOverselling) {
+    if (next * (_cart[product.id]?.unitMultiplier ?? 1) >
+            product.stock + 0.00000001 &&
+        !allowOverselling) {
       setState(
         () => _error = 'Only ${formatQuantity(product.stock)} available.',
       );
@@ -121,13 +123,79 @@ class _VanPosScreenState extends ConsumerState<VanPosScreen> {
     if (!value.isFinite ||
         value <= 0 ||
         value > 9999 ||
-        (value > product.stock && !allowOverselling)) {
+        (value * (_cart[product.id]?.unitMultiplier ?? 1) >
+                product.stock + 0.00000001 &&
+            !allowOverselling) ||
+        (_cart[product.id]?.sellingUnit?.allowDecimal == false &&
+            value != value.truncate())) {
       setState(() => _error = 'Enter a valid quantity within available stock.');
       return;
     }
     setState(() {
       _cart[product.id] = (_cart[product.id] ?? CartLine(product: product))
           .copyWith(quantity: value);
+      _pendingId = null;
+      _pendingFingerprint = null;
+      _error = null;
+    });
+  }
+
+  Iterable<LookupOption> _sellingUnits(Product product, AppState state) =>
+      state.units.where((unit) {
+        final multiplier = unit.baseUnitMultiplier;
+        return unit.baseUnitId == product.unitId &&
+            product.subUnitIds.contains(unit.id) &&
+            multiplier != null &&
+            multiplier.isFinite &&
+            multiplier > 0;
+      });
+
+  Future<void> _pickSellingUnit(CartLine line, AppState state) async {
+    final units = _sellingUnits(line.product, state).toList();
+    final id = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Selling unit'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, ''),
+            child: Text(line.product.unit),
+          ),
+          for (final unit in units)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, unit.id),
+              child: Text(
+                '${unit.name} · ${formatQuantity(unit.baseUnitMultiplier!)} ${line.product.unit}',
+              ),
+            ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        id == null ||
+        _cart[line.product.id] != line ||
+        id == (line.sellingUnit?.id ?? ''))
+      return;
+    final selected = units.where((unit) => unit.id == id).firstOrNull;
+    final next = line.copyWith(
+      sellingUnit: selected,
+      clearSellingUnit: selected == null,
+      clearUnitPriceOverride: true,
+      quantity:
+          selected?.allowDecimal == false &&
+              line.quantity != line.quantity.truncate()
+          ? 1
+          : line.quantity,
+    );
+    if (!state.allowOverselling &&
+        next.baseQuantity > line.product.stock + 0.00000001) {
+      setState(
+        () => _error = 'Insufficient stock for the selected unit and quantity.',
+      );
+      return;
+    }
+    setState(() {
+      _cart[line.product.id] = next;
       _pendingId = null;
       _pendingFingerprint = null;
       _error = null;
@@ -242,7 +310,7 @@ class _VanPosScreenState extends ConsumerState<VanPosScreen> {
       final lines = _cart.values.toList(growable: false);
       final fingerprint =
           '${register.id}|${register.locationId}|${customer.id}|$paymentMethod|'
-          '${lines.map((line) => '${line.product.id}:${line.quantity}:${line.unitPrice}').join(',')}';
+          '${lines.map((line) => '${line.product.id}:${line.sellingUnit?.id}:${line.quantity}:${line.unitPrice}').join(',')}';
       if (_pendingFingerprint != fingerprint) {
         _pendingFingerprint = fingerprint;
         _pendingId = _transactionId();
@@ -848,7 +916,7 @@ class _VanPosScreenState extends ConsumerState<VanPosScreen> {
               contentPadding: EdgeInsets.zero,
               title: Text(line.product.name),
               subtitle: Text(
-                '${formatQuantity(line.quantity)} × ${money(line.unitPrice)}',
+                '${formatQuantity(line.quantity)} ${line.unitLabel} × ${money(line.unitPrice)}',
               ),
               trailing: Text(
                 money(line.total),
@@ -856,8 +924,9 @@ class _VanPosScreenState extends ConsumerState<VanPosScreen> {
               ),
               onTap: () => _setQuantity(line.product, state.allowOverselling),
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 IconButton(
                   onPressed: () =>
@@ -877,6 +946,11 @@ class _VanPosScreenState extends ConsumerState<VanPosScreen> {
                       _setQuantity(line.product, state.allowOverselling),
                   child: const Text('Qty'),
                 ),
+                if (_sellingUnits(line.product, state).isNotEmpty)
+                  TextButton(
+                    onPressed: () => _pickSellingUnit(line, state),
+                    child: const Text('Unit'),
+                  ),
                 TextButton(
                   onPressed: () => _setUnitPrice(line),
                   child: const Text('Price'),
