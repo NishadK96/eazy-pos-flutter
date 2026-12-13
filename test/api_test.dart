@@ -176,7 +176,6 @@ void main() {
     },
   );
 
-
   test('POS lookup requests one filtered page per search', () async {
     final requests = <Uri>[];
     final api = Api(
@@ -284,11 +283,9 @@ void main() {
         }),
       );
 
-      final quotations = await api.quotations(
-        'token',
-        const [],
-        const [Customer(id: '7', name: 'Rummana Trading')],
-      );
+      final quotations = await api.quotations('token', const [], const [
+        Customer(id: '7', name: 'Rummana Trading'),
+      ]);
 
       expect(requestedUri.path, endsWith('/connector/api/quotations'));
       expect(requestedUri.queryParameters['page'], '1');
@@ -655,69 +652,72 @@ void main() {
     },
   );
 
-  test('catalog reorder endpoints use versions and complete id lists', () async {
-    final requests = <http.Request>[];
-    final api = Api(
-      client: MockClient((request) async {
-        requests.add(request);
-        return http.Response(
-          '{"success":true,"data":{"version":4,"items":[]}}',
-          200,
-        );
-      }),
-    );
+  test(
+    'catalog reorder endpoints use versions and complete id lists',
+    () async {
+      final requests = <http.Request>[];
+      final api = Api(
+        client: MockClient((request) async {
+          requests.add(request);
+          return http.Response(
+            '{"success":true,"data":{"version":4,"items":[]}}',
+            200,
+          );
+        }),
+      );
 
-    expect(
-      await api.reorderCategories(
-        accessToken: 'token',
-        parentId: null,
-        orderedIds: const ['10', '8', '21'],
-        expectedVersion: 3,
-      ),
-      4,
-    );
-    expect(
-      await api.reorderProductModifierGroups(
-        accessToken: 'token',
-        productId: '17',
-        orderedGroupIds: const ['78', '92'],
-        expectedVersion: 3,
-      ),
-      4,
-    );
-    expect(
-      await api.reorderModifierOptions(
-        accessToken: 'token',
-        groupId: '78',
-        orderedVariationIds: const ['403', '401'],
-        expectedVersion: 3,
-      ),
-      4,
-    );
+      expect(
+        await api.reorderCategories(
+          accessToken: 'token',
+          parentId: null,
+          orderedIds: const ['10', '8', '21'],
+          expectedVersion: 3,
+        ),
+        4,
+      );
+      expect(
+        await api.reorderProductModifierGroups(
+          accessToken: 'token',
+          productId: '17',
+          orderedGroupIds: const ['78', '92'],
+          expectedVersion: 3,
+        ),
+        4,
+      );
+      expect(
+        await api.reorderModifierOptions(
+          accessToken: 'token',
+          groupId: '78',
+          orderedVariationIds: const ['403', '401'],
+          expectedVersion: 3,
+        ),
+        4,
+      );
 
-    expect(requests[0].url.path, '/connector/api/taxonomy/reorder');
-    expect(jsonDecode(requests[0].body), {
-      'parent_id': 0,
-      'ordered_ids': [10, 8, 21],
-      'expected_version': 3,
-    });
-    expect(
-      requests[1].url.path,
-      '/connector/api/products/17/modifier-groups/reorder',
-    );
-    expect(jsonDecode(requests[1].body), {
-      'ordered_modifier_group_ids': [78, 92],
-      'expected_version': 3,
-    });
-    expect(
-      requests[2].url.path,
-      '/connector/api/modifier-groups/78/options/reorder',
-    );
-    expect(jsonDecode(requests[2].body), {
-      'ordered_variation_ids': [403, 401],
-      'expected_version': 3,
-    });
-  });
+      expect(requests[0].url.path, '/connector/api/taxonomy/reorder');
+      expect(jsonDecode(requests[0].body), {
+        'parent_id': 0,
+        'ordered_ids': [10, 8, 21],
+        'expected_version': 3,
+      });
+      expect(
+        requests[1].url.path,
+        '/connector/api/products/17/modifier-groups/reorder',
+      );
+      expect(jsonDecode(requests[1].body), {
+        'ordered_modifier_group_ids': [78, 92],
+        'expected_version': 3,
+      });
+      expect(
+        requests[2].url.path,
+        '/connector/api/modifier-groups/78/options/reorder',
+      );
+      expect(jsonDecode(requests[2].body), {
+        'ordered_variation_ids': [403, 401],
+        'expected_version': 3,
+      });
+    },
+  );
 
   test('modifier group creation uses connector contract', () async {
     late http.Request captured;
@@ -1949,6 +1949,10 @@ void main() {
         expect(request.method, 'POST');
         expect(request.headers['Authorization'], 'Bearer token-123');
         expect(request.body, contains('name="name"'));
+        expect(
+          request.body,
+          matches(RegExp(r'name="sub_unit_ids"\r?\n\r?\n104,105')),
+        );
         expect(request.body, contains('Test Product'));
         expect(request.body, contains('name="name_en"'));
         expect(request.body, contains('Test Product'));
@@ -1971,6 +1975,7 @@ void main() {
       nameEn: 'Test Product',
       nameAr: 'منتج تجريبي',
       unitId: '1',
+      subUnitIds: ['104', '105'],
       taxId: '3',
       taxType: 'inclusive',
       purchasePrice: 1000,

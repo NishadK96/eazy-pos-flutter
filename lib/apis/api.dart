@@ -975,6 +975,7 @@ class Api {
     'name_ar': draft.nameAr.trim(),
     if (includeType) 'type': 'single',
     'unit_id': draft.unitId,
+    if (draft.subUnitIds.isNotEmpty) 'sub_unit_ids': draft.subUnitIds.join(','),
     // EazyERP's server-side SKU generator currently reads web-session state,
     // which is unavailable on stateless Connector API requests. Preserve the
     // documented blank-SKU UX by generating a collision-resistant SKU here.

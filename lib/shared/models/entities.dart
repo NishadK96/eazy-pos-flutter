@@ -286,6 +286,7 @@ class ProductDraft {
     required this.purchasePrice,
     required this.sellingPrice,
     this.nameEn = '',
+    this.subUnitIds = const [],
     this.nameAr = '',
     this.sku = '',
     this.categoryId = '',
@@ -321,7 +322,7 @@ class ProductDraft {
   final int? purchasePrice, sellingPrice;
   final int minimumStock, openingStock;
   final bool manageStock;
-  final List<String> locationIds;
+  final List<String> locationIds, subUnitIds;
   final List<int>? imageBytes;
   final String? imageName;
   final int? purchasePriceIncTax, sellingPriceIncTax, preparationMinutes;

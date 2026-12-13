@@ -44,6 +44,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
   final _weight = TextEditingController();
   final _preparation = TextEditingController();
   final _opening = TextEditingController(text: '0');
+  final _subUnitIds = <String>{};
   String? _unitId, _categoryId, _subCategoryId, _brandId, _taxId;
   String _barcodeType = 'C128', _taxType = 'exclusive';
   final Set<String> _locationIds = {};
@@ -385,10 +386,12 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                     'Unit',
                     _unitId,
                     state.units,
-                    (value) => setState(() => _unitId = value),
+                    _selectBaseUnit,
                     required: true,
                   ),
                 ),
+                if (widget.product == null)
+                  cell(_alternateUnits(state.units), span: columns),
                 cell(
                   _priceField(
                     _purchase,
@@ -596,7 +599,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                           'Unit',
                           _unitId,
                           state.units,
-                          (v) => setState(() => _unitId = v),
+                          _selectBaseUnit,
                           required: true,
                         ),
                       ),
@@ -623,6 +626,8 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                     ],
                   ),
                 ),
+                if (widget.product == null)
+                  SizedBox(width: width, child: _alternateUnits(state.units)),
                 SizedBox(width: width, child: _field(_weight, 'Weight')),
                 SizedBox(
                   width: width,
@@ -1390,9 +1395,10 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                 'Unit',
                 _unitId,
                 state.units,
-                (v) => setState(() => _unitId = v),
+                _selectBaseUnit,
                 required: true,
               ),
+              if (widget.product == null) _alternateUnits(state.units),
               _dropdown(
                 'Brand',
                 _brandId,
@@ -1917,6 +1923,58 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     );
   }
 
+  void _selectBaseUnit(String? id) {
+    if (_unitId == id) return;
+    setState(() {
+      _unitId = id;
+      _subUnitIds.clear();
+    });
+  }
+
+  Iterable<LookupOption> _eligibleSubUnits(List<LookupOption> units) =>
+      units.where((unit) {
+        final multiplier = unit.baseUnitMultiplier;
+        return _unitId != null &&
+            unit.id != _unitId &&
+            unit.baseUnitId == _unitId &&
+            multiplier != null &&
+            multiplier.isFinite &&
+            multiplier > 0;
+      });
+
+  Widget _alternateUnits(List<LookupOption> units) {
+    final eligible = _eligibleSubUnits(units).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Alternate selling units'),
+        const SizedBox(height: 6),
+        if (eligible.isEmpty)
+          const Text('No alternate units are configured for this base unit.'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final unit in eligible)
+              FilterChip(
+                label: Text(
+                  '${unit.name} (×${formatQuantity(unit.baseUnitMultiplier!)})',
+                ),
+                selected: _subUnitIds.contains(unit.id),
+                onSelected: (selected) => setState(() {
+                  if (selected) {
+                    _subUnitIds.add(unit.id);
+                  } else {
+                    _subUnitIds.remove(unit.id);
+                  }
+                }),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _dropdown(
     String label,
     String? value,
@@ -1942,7 +2000,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
       builder: (_) => const _CreateUnitDialog(),
     );
     if (created != null && mounted) {
-      setState(() => _unitId = created.id);
+      _selectBaseUnit(created.id);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('${created.name} was added and selected.')),
       );
@@ -2162,6 +2220,9 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         nameAr: _nameAr.text,
         sku: _sku.text,
         unitId: _unitId!,
+        subUnitIds: _eligibleSubUnits(
+          ref.read(appStoreProvider).units,
+        ).map((unit) => unit.id).where(_subUnitIds.contains).toList(),
         categoryId: _categoryId ?? '',
         subCategoryId: _subCategoryId ?? '',
         brandId: _brandId ?? '',
@@ -2396,6 +2457,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
   }
 
   void _resetForAnother() {
+    _subUnitIds.clear();
     for (final controller in [
       _name,
       _nameAr,
