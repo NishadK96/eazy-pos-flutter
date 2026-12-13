@@ -1427,7 +1427,6 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     await controller.update(
       settings.copyWith(
         invoicePrintRoutes: updatedRoutes,
-        posPrintingEnabled: true,
       ),
     );
     if (!mounted) return;
