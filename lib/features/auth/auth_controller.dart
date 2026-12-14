@@ -117,7 +117,7 @@ class AuthController extends AsyncNotifier<String?> {
       state = const AsyncData(null);
       return LoginResult.failure(
         LoginFailure.network,
-        diagnosticCode: '$stage-${_safeFailureKind(failure)}',
+        diagnosticCode: '$stage-${_safeFailureKind(failure, stage: stage)}',
       );
     }
   }
@@ -136,9 +136,26 @@ class AuthController extends AsyncNotifier<String?> {
 
   // Only fixed categories are shown to support. Exception messages can contain
   // URLs, credentials, device secrets, or other customer information.
-  String _safeFailureKind(Object failure) {
+  String _safeFailureKind(Object failure, {String? stage}) {
     if (failure is TimeoutException) return 'TIMEOUT';
-    if (failure is PlatformException) return 'PLATFORM';
+    if (failure is PlatformException) {
+      if (stage == 'DEVICE-IDENTITY' &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          failure.code == 'Exception encountered') {
+        final operation = failure.message;
+        final details = failure.details;
+        if (operation == 'read' &&
+            details is String &&
+            (details.contains('AEADBadTagException') ||
+                details.contains('BadPaddingException')) &&
+            details.contains('decodeRawValue')) {
+          return 'ANDROID-DECRYPT';
+        }
+        if (operation == 'read') return 'ANDROID-READ';
+        if (operation == 'write') return 'ANDROID-WRITE';
+      }
+      return 'PLATFORM';
+    }
     if (failure.runtimeType.toString() == '_ClientSocketException') {
       return 'SOCKET';
     }
@@ -283,6 +300,13 @@ class AuthController extends AsyncNotifier<String?> {
           .removeSession(sessionId, await _sessions.deviceHeaders());
       await _sessions.removeSession(sessionId);
     }
+  }
+
+  Future<void> repairAndroidSignInIdentity() {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      throw UnsupportedError('Sign-in repair is available on Android only.');
+    }
+    return _sessions.replaceUnreadableIdentity();
   }
 
   Future<void> resetSavedDevice() async {
