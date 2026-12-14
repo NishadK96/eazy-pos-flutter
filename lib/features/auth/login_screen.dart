@@ -113,18 +113,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
+  bool get _canRepairIdentity => switch (deviceDiagnostic) {
+    'DEVICE-IDENTITY-ANDROID-DECRYPT' || 'DEVICE-IDENTITY-ANDROID-READ' => true,
+    _ => false,
+  };
+
   Future<void> _repairAndRetry() async {
-    if (resettingDevice ||
-        submitting ||
-        deviceDiagnostic != 'DEVICE-IDENTITY-ANDROID-DECRYPT')
-      return;
+    if (resettingDevice || submitting || !_canRepairIdentity) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.tr('Repair sign-in?')),
         content: Text(
           context.tr(
-            'This creates a new sign-in identity for this device. Queued sales stay on this device.',
+            'This creates a new sign-in identity. If secure storage needs to be rebuilt, saved sign-ins will be removed. Queued sales stay on this device.',
           ),
         ),
         actions: [
@@ -142,9 +144,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     if (confirmed != true || !mounted) return;
     setState(() => resettingDevice = true);
     try {
-      await ref
+      final reopenRequired = await ref
           .read(authControllerProvider.notifier)
           .repairAndroidSignInIdentity();
+      if (!mounted) return;
+      if (reopenRequired) {
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) => PopScope(
+            canPop: false,
+            child: AlertDialog(
+              title: Text(context.tr('Reopen Eazy POS')),
+              content: Text(
+                context.tr(
+                  'Sign-in storage was rebuilt. Close and reopen Eazy POS, then sign in with your usual account.',
+                ),
+              ),
+              actions: [
+                FilledButton(
+                  onPressed: () => SystemNavigator.pop(),
+                  child: Text(context.tr('Close app')),
+                ),
+              ],
+            ),
+          ),
+        );
+        return;
+      }
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -333,9 +360,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     onSubmit: _submit,
     onResetDevice: _resetDeviceAndRetry,
     onCopyDiagnostic: deviceDiagnostic == null ? null : _copyDeviceDiagnostic,
-    onRepairIdentity: deviceDiagnostic == 'DEVICE-IDENTITY-ANDROID-DECRYPT'
-        ? _repairAndRetry
-        : null,
+    onRepairIdentity: _canRepairIdentity ? _repairAndRetry : null,
   );
 }
 

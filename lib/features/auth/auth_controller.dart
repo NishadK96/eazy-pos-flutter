@@ -302,11 +302,19 @@ class AuthController extends AsyncNotifier<String?> {
     }
   }
 
-  Future<void> repairAndroidSignInIdentity() {
+  Future<bool> repairAndroidSignInIdentity() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
       throw UnsupportedError('Sign-in repair is available on Android only.');
     }
-    return _sessions.replaceUnreadableIdentity();
+    try {
+      await _sessions.replaceUnreadableIdentity();
+      return false;
+    } on PlatformException {
+      await const MethodChannel(
+        'eazy_pos/sign_in_recovery',
+      ).invokeMethod<void>('rebuildSecureStorage');
+      return true;
+    }
   }
 
   Future<void> resetSavedDevice() async {
