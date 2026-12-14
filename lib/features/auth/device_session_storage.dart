@@ -59,6 +59,7 @@ class DeviceSessionStorage {
     await _storage.delete(key: _deviceIdKey);
     await _storage.delete(key: _deviceSecretKey);
     await deviceHeaders();
+    await deviceHeaders(); // Verify the new encrypted values can be read.
   }
 
   Future<void> resetDevice() async {

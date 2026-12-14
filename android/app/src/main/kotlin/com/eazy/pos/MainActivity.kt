@@ -104,6 +104,14 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "eazy_pos/sign_in_recovery")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "rebuildSecureStorage") {
+                    rebuildSignInStorage(result)
+                } else {
+                    result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -113,6 +121,31 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun rebuildSignInStorage(result: MethodChannel.Result) {
+        Thread {
+            val recovery = runCatching {
+                val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
+                keyStore.load(null)
+                for (suffix in listOf("FlutterSecureStoragePluginKey", "FlutterSecureStoragePluginKeyOAEP")) {
+                    val alias = "$packageName.$suffix"
+                    if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
+                }
+                // Only the secure storage plugin's files. The offline sales
+                // queue lives in Flutter's separate SharedPreferences file.
+                for (name in listOf("FlutterSecureStorage", "FlutterSecureKeyStorage")) {
+                    check(getSharedPreferences(name, MODE_PRIVATE).edit().clear().commit())
+                }
+            }
+            runOnUiThread {
+                if (recovery.isSuccess) {
+                    result.success(null)
+                } else {
+                    result.error("SIGN_IN_STORAGE_REBUILD_FAILED", null, null)
+                }
+            }
+        }.start()
     }
 
     private fun hasConnectPermission(): Boolean =
