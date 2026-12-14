@@ -52,6 +52,15 @@ class DeviceSessionStorage {
     }
   }
 
+  Future<void> replaceUnreadableIdentity() async {
+    // Delete without decrypting. Offline sales and remembered credentials
+    // are stored separately from these device-session keys.
+    await _storage.delete(key: _activeSessionKey);
+    await _storage.delete(key: _deviceIdKey);
+    await _storage.delete(key: _deviceSecretKey);
+    await deviceHeaders();
+  }
+
   Future<void> resetDevice() async {
     if (!isSupported) return;
     final savedValues = await _storage.readAll();
