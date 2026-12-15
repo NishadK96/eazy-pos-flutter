@@ -1109,3 +1109,12 @@ abstract interface class PaymentTerminalService {
 abstract interface class ZatcaService {
   Future<String> createInvoicePayload(Sale sale);
 }
+
+typedef QuotationEditLine = ({
+  int id,
+  Product? newProduct,
+  String name,
+  String quantity,
+  String unitPriceIncludingTax,
+  List<Map<String, dynamic>> modifiers,
+});

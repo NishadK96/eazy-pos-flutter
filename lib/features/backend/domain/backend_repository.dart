@@ -6,11 +6,13 @@ class CustomerAdvance {
     required this.reference,
     required this.amount,
     required this.remaining,
+    this.quotationId,
     required this.zatcaStatus,
   });
 
   final int id;
   final String reference, amount, remaining, zatcaStatus;
+  final String? quotationId;
 
   bool get isZatcaSuccessful =>
       const {'accepted', 'success'}.contains(zatcaStatus.trim().toLowerCase());

@@ -338,6 +338,84 @@ class BackendController extends AsyncNotifier<void> {
     }
   }
 
+  Future<List<QuotationEditLine>> loadQuotationEditLines(String id) async =>
+      ref.read(apiProvider).quotationEditLines(await _token(), id);
+
+  Future<int> updateQuotation(
+    Sale quotation,
+    List<QuotationEditLine> original,
+    List<QuotationEditLine> edited, {
+    Map<String, String> details = const {},
+    void Function(List<String>)? onUnconfirmedDetails,
+  }) async {
+    final access = (await ref.read(posRoleAccessProvider.future)).access;
+    if (!(access.allows('quotation.update') || access.allows('sell.update')) ||
+        !access.allowsLocation(quotation.locationId)) {
+      throw const ApiException(
+        'You do not have permission to edit this quotation.',
+      );
+    }
+    final originalById = {for (final line in original) line.id: line};
+    if (!access.allows('edit_product_price_from_pos_screen') &&
+        edited.any((line) {
+          final product = line.newProduct;
+          final originalPrice = product == null
+              ? double.parse(originalById[line.id]!.unitPriceIncludingTax)
+              : CartLine(product: product).unitPriceIncludingTax / 100;
+          return double.parse(line.unitPriceIncludingTax) != originalPrice;
+        })) {
+      throw const ApiException(
+        'You do not have permission to change item prices.',
+      );
+    }
+    final api = ref.read(apiProvider);
+    final token = await _token();
+    final id = quotation.serverId!;
+    final latest = await api.quotationEditLines(token, id);
+    if (latest.length != original.length ||
+        latest.any((line) {
+          final previous = originalById[line.id];
+          return previous == null ||
+              previous.quantity != line.quantity ||
+              previous.unitPriceIncludingTax != line.unitPriceIncludingTax ||
+              jsonEncode(previous.modifiers) != jsonEncode(line.modifiers);
+        })) {
+      throw const ApiException(
+        'This quotation changed while you were editing it. Close and reopen it.',
+      );
+    }
+    return api.updateQuotation(
+      token,
+      id,
+      edited,
+      details: details,
+      onUnconfirmedDetails: onUnconfirmedDetails,
+    );
+  }
+
+  Future<int> quotationAvailableAdvance(Sale quotation) async {
+    final api = ref.read(apiProvider);
+    final token = await _token();
+    final contactId = int.parse(quotation.customer.id);
+    final locationId = int.parse(quotation.locationId);
+    var available = 0;
+    final seen = <int>{};
+    for (var page = 1; ; page++) {
+      final result = await api.customerAdvances(
+        token,
+        contactId: contactId,
+        locationId: locationId,
+        page: page,
+      );
+      for (final advance in result.items) {
+        if (advance.quotationId == quotation.serverId && seen.add(advance.id)) {
+          available += max(0, advance.remainingMinor);
+        }
+      }
+      if (page >= result.lastPage || result.items.isEmpty) return available;
+    }
+  }
+
   void _mergeSalesHistory(List<Sale> remoteSales) {
     final localSales = ref.read(appStoreProvider).sales;
     final merged = <Sale>[];
