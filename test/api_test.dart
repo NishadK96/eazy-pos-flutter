@@ -12,6 +12,23 @@ import 'package:eazy_pos/features/vouchers/domain/voucher_entities.dart';
 import 'package:eazy_pos/features/backend/domain/backend_repository.dart';
 
 void main() {
+  test('account context accepts ERP-scoped locations for admins', () async {
+    final api = Api(
+      client: MockClient(
+        (request) async => http.Response(
+          '{"data":{"is_admin":true,"permissions":[],"locations":[{"id":78,"location_id":"BRANCH"}]}}',
+          200,
+        ),
+      ),
+    );
+    final access = await api.connectorAccess('token');
+    expect(access.allows('quotation.update'), isTrue);
+    expect(access.allows('edit_product_price_from_pos_screen'), isTrue);
+    expect(access.allowsLocation('78'), isTrue);
+    expect(access.allowsLocation('BRANCH'), isFalse);
+  });
+
+
   test(
     'saved quotation update preserves line identity and omits advances',
     () async {

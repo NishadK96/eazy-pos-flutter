@@ -2383,8 +2383,16 @@ class Api {
         ? Map<String, dynamic>.from(data['user'] as Map)
         : const <String, dynamic>{};
     final rawRoles = user['roles'] ?? data['roles'];
+    final locations = data['locations'];
     final rawAllowedLocations =
-        data['allowed_location_ids'] ?? user['allowed_location_ids'];
+        data['allowed_location_ids'] ??
+        user['allowed_location_ids'] ??
+        (locations is List
+            ? locations
+                  .map((location) => _map(location)['id'])
+                  .whereType<Object>()
+                  .toList()
+            : null);
     final allowedLocationIds = rawAllowedLocations is List
         ? rawAllowedLocations
               .map((id) => id.toString().trim())
