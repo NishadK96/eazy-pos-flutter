@@ -123,6 +123,11 @@ class OfflineSaleRecord {
       status == 'temp_retry' ||
       status == 'print_pending';
 
+  bool get canDismissKitchenTicket =>
+      status == 'print_pending' &&
+      payload['_kind'] == 'kitchen' &&
+      serverId?.trim().isNotEmpty == true;
+
   OfflineSaleRecord copyWith({
     String? status,
     String? message,
