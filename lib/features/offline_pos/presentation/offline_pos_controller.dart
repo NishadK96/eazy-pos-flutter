@@ -26,18 +26,34 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     final cached = await _storage.load();
     _hydrate(cached.catalog);
     _restoreQueuedKitchenSales(cached);
-    return cached;
+    final preferences = await SharedPreferences.getInstance();
+    return cached.copyWith(
+      offlineCheckout:
+          preferences.getBool(kitchenOfflineCheckoutPreference) ?? false,
+    );
   }
 
   Future<void> resumeOnlineCheckout() async {
-    if (ref.read(authControllerProvider).asData?.value ==
-        'offline-local-session') {
-      await ref.read(authControllerProvider.notifier).refreshAccessToken();
+    final auth = ref.read(authControllerProvider.notifier);
+    final token = ref.read(authControllerProvider).asData?.value ==
+            'offline-local-session'
+        ? await auth.refreshAccessToken()
+        : await _token();
+    final methods = await ref.read(apiProvider).paymentOptions(token);
+    await setOfflineCheckout(false);
+    ref.read(appStoreProvider.notifier).setCheckoutPaymentOptions(methods);
+  }
+
+  Future<void> setOfflineCheckout(bool enabled) async {
+    final current = state.value ?? await future;
+    if (enabled && !current.ready) {
+      throw StateError('Prepare offline mode before switching checkout.');
     }
     final preferences = await SharedPreferences.getInstance();
-    if (!await preferences.setBool(kitchenOfflineCheckoutPreference, false)) {
-      throw StateError('Unable to switch to online checkout.');
+    if (!await preferences.setBool(kitchenOfflineCheckoutPreference, enabled)) {
+      throw StateError('Unable to change checkout mode.');
     }
+    state = AsyncData((state.value ?? current).copyWith(offlineCheckout: enabled));
   }
 
   Future<void> prepare({

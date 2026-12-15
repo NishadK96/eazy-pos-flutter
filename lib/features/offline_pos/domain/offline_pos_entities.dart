@@ -124,9 +124,9 @@ class OfflineSaleRecord {
       status == 'print_pending';
 
   bool get canDismissKitchenTicket =>
-      status == 'print_pending' &&
-      payload['_kind'] == 'kitchen' &&
-      serverId?.trim().isNotEmpty == true;
+      // Older versions marked print_pending after ERP confirmation but did
+      // not persist the returned sale ID.
+      status == 'print_pending' && payload['_kind'] == 'kitchen';
 
   OfflineSaleRecord copyWith({
     String? status,
@@ -164,11 +164,13 @@ class OfflinePosState {
     this.catalog = const OfflineCatalog(),
     this.queue = const [],
     this.syncing = false,
+    this.offlineCheckout = false,
   });
   final OfflinePosContext? context;
   final OfflineCatalog catalog;
   final List<OfflineSaleRecord> queue;
   final bool syncing;
+  final bool offlineCheckout;
   bool get ready => context?.active == true;
   int get kitchenPrintCount =>
       queue.where((item) => item.status == 'print_pending').length;
@@ -181,10 +183,12 @@ class OfflinePosState {
     OfflineCatalog? catalog,
     List<OfflineSaleRecord>? queue,
     bool? syncing,
+    bool? offlineCheckout,
   }) => OfflinePosState(
     context: context ?? this.context,
     catalog: catalog ?? this.catalog,
     queue: queue ?? this.queue,
     syncing: syncing ?? this.syncing,
+    offlineCheckout: offlineCheckout ?? this.offlineCheckout,
   );
 }

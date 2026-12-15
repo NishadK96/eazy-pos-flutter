@@ -21,6 +21,12 @@ class _OfflineApi extends Api {
   int syncCalls = 0;
 
   @override
+  Future<List<PaymentOption>> paymentOptions(String token) async => const [
+    PaymentOption(code: 'cash', label: 'Cash'),
+    PaymentOption(code: 'bank_transfer', label: 'Bank transfer'),
+  ];
+
+  @override
   Future<Map<String, dynamic>> offlineBootstrap({
     required String accessToken,
     required String locationId,
@@ -144,11 +150,52 @@ void main() {
       expect(saved.queue.map((item) => item.status), [
         'synchronized',
         'temp_retry',
-        'print_pending',
+        'synchronized',
       ]);
       expect(saved.queue.first.serverId, '123');
       expect(saved.queue.first.message, isNull);
       expect(saved.awaitingSyncCount, 1);
+    },
+  );
+
+  test(
+    'checkout mode persists and online mode refreshes ERP methods',
+    () async {
+      final api = _OfflineApi();
+      final first = _container(api);
+      addTearDown(first.dispose);
+      await first.read(offlinePosControllerProvider.future);
+      final checkout = first.read(offlinePosControllerProvider.notifier);
+      await checkout.prepare(locationId: '1', cashRegisterId: '12');
+      await checkout.setOfflineCheckout(true);
+
+      final restarted = _container(api);
+      addTearDown(restarted.dispose);
+      expect(
+        (await restarted.read(
+          offlinePosControllerProvider.future,
+        )).offlineCheckout,
+        isTrue,
+      );
+      await restarted
+          .read(offlinePosControllerProvider.notifier)
+          .resumeOnlineCheckout();
+      expect(
+        restarted
+            .read(offlinePosControllerProvider)
+            .requireValue
+            .offlineCheckout,
+        isFalse,
+      );
+      expect(
+        restarted
+            .read(appStoreProvider)
+            .checkoutPaymentOptions
+            .map((option) => option.code),
+        contains('bank_transfer'),
+      );
+      final preferences = await SharedPreferences.getInstance();
+      expect(preferences.getBool(kitchenOfflineCheckoutPreference), isFalse);
     },
   );
 

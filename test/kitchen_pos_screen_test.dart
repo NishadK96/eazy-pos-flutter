@@ -341,6 +341,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Kitchen POS'), findsOneWidget);
+      expect(find.text('Online checkout'), findsOneWidget);
       expect(find.text('Tea'), findsOneWidget);
       expect(tester.takeException(), isNull);
       expect(find.byKey(const ValueKey('kitchen-table-card')), findsNothing);
