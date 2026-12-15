@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../apis/api.dart';
 import '../../../shared/models/entities.dart';
 import '../../auth/auth_controller.dart';
+import '../../cash_register/presentation/cash_register_controller.dart';
+import '../../offline_pos/presentation/offline_pos_controller.dart';
 import '../data/eazyerp_purchase_repository.dart';
 import '../domain/purchase_entities.dart';
 
@@ -79,14 +81,22 @@ class PurchaseController extends AsyncNotifier<PurchaseWorkspaceState> {
       ref.read(purchaseRepositoryProvider).get(await _token(), type, id);
 
   Future<void> save(PurchaseDraft draft, {String? id}) async {
+    final token = await _token();
+    if (token == 'offline-local-session' ||
+        ref.read(offlinePosControllerProvider).value?.offlineCheckout == true) {
+      throw const ApiException(
+        'Purchases require an online ERP connection. Switch to online checkout before saving this purchase.',
+      );
+    }
     state = const AsyncLoading();
     try {
       final repository = ref.read(purchaseRepositoryProvider);
       if (id == null) {
-        await repository.create(await _token(), draft);
+        await repository.create(token, draft);
       } else {
-        await repository.update(await _token(), id, draft);
+        await repository.update(token, id, draft);
       }
+      ref.invalidate(cashRegisterControllerProvider);
       state = AsyncData(await build());
     } catch (error, stackTrace) {
       state = AsyncError(error, stackTrace);

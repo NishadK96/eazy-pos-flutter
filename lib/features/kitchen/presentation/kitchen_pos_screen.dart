@@ -6,7 +6,6 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:eazy_pos/shared/widgets/localized_text.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../apis/api.dart';
@@ -547,57 +546,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   bool get _offlineSession =>
       ref.read(authControllerProvider).asData?.value == 'offline-local-session';
 
-  bool _isConnectionFailure(Object error) =>
-      error is TimeoutException ||
-      error is http.ClientException ||
-      (error is ApiException &&
-          ((error.statusCode == null &&
-                  (error.message.contains('could not be reached') ||
-                      error.message.contains('did not respond'))) ||
-              error.statusCode == 408 ||
-              error.statusCode == 429 ||
-              (error.statusCode ?? 0) >= 500));
-
-  // Probe before the payment request so a timeout cannot leave a new sale
-  // with an uncertain server outcome.
-  final _erpUnreachable = Stopwatch();
-
-  Future<bool> _shouldQueuePaidOrder(
-    String locationId,
-    String registerId,
-  ) async {
-    if (_savedTransactionId != null) return false;
-    if (_offlineSession) return true;
-    final context = ref.read(offlinePosControllerProvider).value?.context;
-    if (context == null ||
-        !context.active ||
-        context.locationId != locationId ||
-        context.cashRegisterId != registerId) {
-      return false;
-    }
-    final token = ref.read(authControllerProvider).asData?.value;
-    if (token == null || token.isEmpty) return false;
-    if (_erpUnreachable.isRunning &&
-        _erpUnreachable.elapsed < const Duration(seconds: 10)) {
-      return true;
-    }
-    try {
-      await ref
-          .read(apiProvider)
-          .loggedInUser(token)
-          .timeout(const Duration(seconds: 1));
-      _erpUnreachable.stop();
-      return false;
-    } catch (error) {
-      if (error is! TimeoutException && error is! http.ClientException) {
-        return false;
-      }
-      _erpUnreachable
-        ..reset()
-        ..start();
-      return true;
-    }
-  }
+  bool get _offlineCheckout =>
+      _offlineSession ||
+      ref.read(offlinePosControllerProvider).value?.offlineCheckout == true;
 
   Future<Sale> _queueOfflineOrder(
     String status, {
@@ -1116,81 +1067,80 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _show('Refresh customer and business location data before billing.');
       return;
     }
-    final register = await _requireOpenRegister(locationId);
-    if (register == null || !mounted) return;
-    final methods = ref
-        .read(paymentMethodSettingsProvider)
-        .apply(
-          ref
-              .read(appStoreProvider)
-              .checkoutPaymentOptions
-              .where((option) {
-                // Bill & Pay settles the order. Create Bill handles unpaid orders.
-                final code = option.code.trim().toLowerCase();
-                return code.isNotEmpty && code != 'due' && code != 'credit';
-              })
-              .toList(growable: false),
-        );
-    if (methods.isEmpty) {
-      _show('No payment methods are enabled for this location.');
+    final offline = await ref.read(offlinePosControllerProvider.future);
+    if (!mounted) return;
+    final offlineContext = offline.context;
+    var saveOffline = _offlineSession || offline.offlineCheckout;
+    if (saveOffline && _savedTransactionId != null) {
+      _show('Switch to online checkout to pay this saved ERP order.');
       return;
     }
-    final offlineContext = ref
-        .read(offlinePosControllerProvider)
-        .value
-        ?.context;
+    var register = saveOffline ? null : await _requireOpenRegister(locationId);
+    if (!mounted || (!saveOffline && register == null)) return;
+    final registerId = register?.id ?? offlineContext?.cashRegisterId;
     final canSaveLocally =
         _savedTransactionId == null &&
         offlineContext != null &&
         offlineContext.active &&
         offlineContext.locationId == locationId &&
-        offlineContext.cashRegisterId == register.id;
-    final preferences = canSaveLocally
-        ? await SharedPreferences.getInstance()
-        : null;
-    if (!mounted) return;
-    var saveOffline =
-        _offlineSession || (preferences?.getBool(kitchenOfflineCheckoutPreference) ?? false);
+        registerId?.isNotEmpty == true &&
+        offlineContext.cashRegisterId == registerId;
+    if (saveOffline && !canSaveLocally) {
+      _show('Prepare offline checkout for this location and register first.');
+      return;
+    }
+    List<PaymentOption> methodsFor(bool offlineCheckout) => ref
+        .read(paymentMethodSettingsProvider)
+        .apply(
+          (offlineCheckout
+                  ? offline.catalog.paymentOptions
+                  : ref.read(appStoreProvider).checkoutPaymentOptions)
+              .where((option) {
+                final code = option.code.trim().toLowerCase();
+                return code.isNotEmpty && code != 'due' && code != 'credit';
+              })
+              .toList(growable: false),
+        );
     final method = await showDialog<PaymentOption>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => SimpleDialog(
-          title: const Text('Select payment method'),
-          children: [
-            if (canSaveLocally)
-              CheckboxListTile(
-                title: const Text('Save this sale offline'),
-                subtitle: const Text('Stays selected until you untick it.'),
-                value: saveOffline,
-                onChanged: _offlineSession
-                    ? null
-                    : (value) async {
-                        final enabled = value == true;
-                        setDialogState(() => saveOffline = enabled);
-                        if (!await preferences!.setBool(
-                              kitchenOfflineCheckoutPreference,
-                              enabled,
-                            ) &&
-                            mounted) {
-                          _show(
-                            'Could not remember the offline checkout preference.',
-                          );
-                        }
-                      },
-              ),
-            for (final option in methods)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(dialogContext, option),
-                child: ListTile(
-                  leading: const Icon(Icons.payments_outlined),
-                  title: Text(option.label),
+        builder: (context, setDialogState) {
+          final methods = methodsFor(saveOffline);
+          return SimpleDialog(
+            title: Text(saveOffline ? 'Offline checkout' : 'Online checkout'),
+            children: [
+              if (canSaveLocally)
+                CheckboxListTile(
+                  title: const Text('Save this sale offline'),
+                  subtitle: const Text('Applies to following sales too.'),
+                  value: saveOffline,
+                  onChanged: _offlineSession
+                      ? null
+                      : (value) => setDialogState(() => saveOffline = value == true),
                 ),
-              ),
-          ],
-        ),
+              if (methods.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('No payment methods are available in this mode.'),
+                ),
+              for (final option in methods)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(dialogContext, option),
+                  child: ListTile(
+                    leading: const Icon(Icons.payments_outlined),
+                    title: Text(option.label),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
     if (method == null || !mounted) return;
+    if (!saveOffline && register == null) {
+      register = await _requireOpenRegister(locationId);
+      if (register == null || !mounted) return;
+    }
     bool shouldPrintCustomerBill() =>
         printCustomerBill &&
         ref.read(printerControllerProvider).settings.posPrintingEnabled;
@@ -1206,16 +1156,17 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     recordTiming('payment selected');
     setState(() => _sending = true);
     try {
-      final queueLocally =
-          saveOffline && canSaveLocally ||
-          await _shouldQueuePaidOrder(locationId, register.id);
+      if (saveOffline != offline.offlineCheckout && !_offlineSession) {
+        await ref.read(offlinePosControllerProvider.notifier)
+            .setOfflineCheckout(saveOffline);
+      }
       if (!mounted) return;
-      if (queueLocally) {
+      if (saveOffline) {
         recordTiming('checkout path=offline');
         final sale = await _queueOfflineOrder(
           'final',
           paymentMethod: method.code,
-          cashRegisterId: register.id,
+          cashRegisterId: registerId!,
           resetOrder: false,
           printKitchenTicketOnSync: sendToKitchen &&
               ref.read(printerControllerProvider).settings.posPrintingEnabled,
@@ -1261,7 +1212,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             .read(kitchenPrintingControllerProvider.notifier)
             .createKitchenOrder(
               locationId: locationId,
-              cashRegisterId: register.id,
+              cashRegisterId: register!.id,
               onPrintJobs: (jobs) => saleJobs = jobs,
               onIssuedReceipt: requestIssuedReceipt
                   ? (receipt) => issuedReceipt = receipt
@@ -1380,27 +1331,6 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         _show(
           'This account cannot create a sale. Ask an administrator to enable Sell Create or Direct Sell Access.',
         );
-      } else if (_savedTransactionId == null &&
-          _isConnectionFailure(error) &&
-          ref.read(offlinePosControllerProvider).value?.ready == true) {
-        try {
-          final sale = await _queueOfflineOrder(
-            'final',
-            paymentMethod: method.code,
-            cashRegisterId: register.id,
-            resetOrder: false,
-            printKitchenTicketOnSync: sendToKitchen &&
-                ref.read(printerControllerProvider).settings.posPrintingEnabled,
-          );
-          if (!mounted) return;
-          recordTiming('sale saved offline');
-          if (shouldPrintCustomerBill()) unawaited(_printSavedOrderBill(sale));
-          _resetOrder();
-        } catch (queueError) {
-          if (mounted) {
-            _show('Unable to save this paid order offline: $queueError');
-          }
-        }
       } else {
         _show('Billing needs attention: ${error.message}');
       }
@@ -2136,7 +2066,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _show('Refresh customer and business location data before saving.');
       return;
     }
-    if (_offlineSession && _savedTransactionId == null) {
+    if (_offlineCheckout && _savedTransactionId == null) {
       try {
         await _queueOfflineOrder('draft');
       } catch (error) {
@@ -2190,15 +2120,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _show('Order #$transactionId saved as draft.');
       _resetOrder();
     } catch (error) {
-      if (_savedTransactionId == null && _isConnectionFailure(error)) {
-        try {
-          await _queueOfflineOrder('draft');
-        } catch (queueError) {
-          if (mounted) _show('Unable to save offline draft: $queueError');
-        }
-      } else if (mounted) {
-        _show('Unable to save this draft: $error');
-      }
+      if (mounted) _show('Unable to save this draft: $error');
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -2213,7 +2135,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _show('Refresh customer and business location data before billing.');
       return;
     }
-    if (_offlineSession && _savedTransactionId == null) {
+    if (_offlineCheckout && _savedTransactionId == null) {
       setState(() => _sending = true);
       try {
         final sale = await _queueOfflineOrder('final', resetOrder: false);
@@ -2276,21 +2198,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             : 'Bill #$transactionId saved as due.',
       );
     } catch (error) {
-      if (_savedTransactionId == null &&
-          _isConnectionFailure(error) &&
-          ref.read(offlinePosControllerProvider).value?.ready == true) {
-        try {
-          final sale = await _queueOfflineOrder('final', resetOrder: false);
-          if (!mounted) return;
-          if (print) {
-            await _printSavedOrderBill(sale);
-            if (!mounted) return;
-          }
-          _resetOrder();
-        } catch (queueError) {
-          if (mounted) _show('Unable to create offline sale: $queueError');
-        }
-      } else if (mounted) {
+      if (mounted) {
         // A rejected bill (for example an inventory validation error) was
         // leaving the idempotency marker set and locking the entire cart.
         // Clear it for deterministic 4xx responses so the cashier can fix the
@@ -2316,7 +2224,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _show('Add an item before sending an order.');
       return;
     }
-    if (_offlineSession && _savedTransactionId == null) {
+    if (_offlineCheckout && _savedTransactionId == null) {
       try {
         await _queueOfflineOrder('final');
       } catch (error) {
@@ -2326,17 +2234,6 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     }
     final kitchen = ref.read(kitchenPrintingControllerProvider).asData?.value;
     if (_savedTransactionId == null && kitchen?.hasActiveRoutes != true) {
-      final kitchenLoad = ref.read(kitchenPrintingControllerProvider);
-      if (kitchenLoad.hasError &&
-          _isConnectionFailure(kitchenLoad.error!) &&
-          ref.read(offlinePosControllerProvider).value?.ready == true) {
-        try {
-          await _queueOfflineOrder('final');
-        } catch (error) {
-          if (mounted) _show('Unable to queue kitchen order: $error');
-        }
-        return;
-      }
       _show('Set up a kitchen printer route in Printer settings first.');
       return;
     }
@@ -2407,14 +2304,6 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _resetOrder();
     } catch (error) {
       if (!mounted) return;
-      if (_savedTransactionId == null && _isConnectionFailure(error)) {
-        try {
-          await _queueOfflineOrder('final');
-        } catch (queueError) {
-          if (mounted) _show('Unable to queue kitchen order: $queueError');
-        }
-        return;
-      }
       setState(() => _showMobileOrder = true);
       _show(
         _savedTransactionId == null
@@ -2442,6 +2331,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   @override
   Widget build(BuildContext context) {
     final store = ref.watch(appStoreProvider);
+    ref.watch(offlinePosControllerProvider.select((mode) => mode.value?.offlineCheckout));
+    ref.watch(authControllerProvider.select((auth) => auth.asData?.value == 'offline-local-session'));
     final orderTypes = ref.watch(orderTypeSettingsProvider).apply();
     final products = _visible(store);
     final width = MediaQuery.sizeOf(context).width;
@@ -2897,16 +2788,28 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       children: [
         const Icon(Icons.soup_kitchen_rounded, color: Colors.white, size: 25),
         const SizedBox(width: 8),
-        const Expanded(
-          child: Text(
-            'Kitchen POS',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 19,
-              fontWeight: FontWeight.w900,
-            ),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Kitchen POS',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              Text(
+                _offlineCheckout ? 'Offline checkout' : 'Online checkout',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 12),
+              ),
+            ],
           ),
         ),
         if (inlineControls) ...[controls, const SizedBox(width: 10)],

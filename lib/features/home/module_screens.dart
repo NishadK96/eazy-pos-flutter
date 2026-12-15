@@ -6855,6 +6855,8 @@ class SyncScreen extends ConsumerWidget {
     final offline = ref.watch(offlinePosControllerProvider);
     final register = ref.watch(cashRegisterControllerProvider).value;
     final offlineState = offline.value;
+    final offlineCheckout = offlineState?.offlineCheckout == true ||
+        ref.watch(authControllerProvider).asData?.value == 'offline-local-session';
     final dismissibleTicketIds = <String>{
       for (final order in offlineState?.queue ?? const [])
         if (order.canDismissKitchenTicket) order.clientTransactionId,
@@ -6951,6 +6953,14 @@ class SyncScreen extends ConsumerWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
+                    Chip(
+                      avatar: Icon(offlineCheckout
+                          ? Icons.offline_bolt_outlined
+                          : Icons.cloud_done_outlined),
+                      label: Text(offlineCheckout
+                          ? 'Offline checkout active'
+                          : 'Online checkout active'),
+                    ),
                     FilledButton.icon(
                       onPressed:
                           offline.isLoading ||
@@ -6965,6 +6975,9 @@ class SyncScreen extends ConsumerWidget {
                                       locationId: register.locationId,
                                       cashRegisterId: register.id,
                                     );
+                                await ref
+                                    .read(offlinePosControllerProvider.notifier)
+                                    .setOfflineCheckout(true);
                                 try {
                                   await ref
                                       .read(
@@ -7004,14 +7017,32 @@ class SyncScreen extends ConsumerWidget {
                               }
                             },
                       icon: const Icon(Icons.offline_bolt_outlined),
-                      label: const Text('Prepare offline mode'),
+                      label: const Text('Prepare and use offline checkout'),
                     ),
+                    if (offlineState?.ready == true && !offlineCheckout)
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.offline_bolt_outlined),
+                        label: const Text('Use prepared offline checkout'),
+                        onPressed: () async {
+                          try {
+                            await ref
+                                .read(offlinePosControllerProvider.notifier)
+                                .setOfflineCheckout(true);
+                          } catch (error) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(error.toString())),
+                              );
+                            }
+                          }
+                        },
+                      ),
                     if (offlineState?.context != null ||
                         ref.watch(authControllerProvider).asData?.value == 'offline-local-session')
                       OutlinedButton.icon(
                         icon: const Icon(Icons.cloud_done_outlined),
                         label: const Text('Use online checkout'),
-                        onPressed: () async {
+                        onPressed: !offlineCheckout ? null : () async {
                           try {
                             await ref
                                 .read(offlinePosControllerProvider.notifier)

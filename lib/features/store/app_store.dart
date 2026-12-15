@@ -470,6 +470,10 @@ class AppStore extends Notifier<AppState> {
     );
   }
 
+  void setCheckoutPaymentOptions(List<PaymentOption> options) {
+    state = state.copyWith(paymentOptions: List.unmodifiable(options));
+  }
+
   void restoreOfflineCatalog({
     required List<Product> products,
     required List<Category> categories,
