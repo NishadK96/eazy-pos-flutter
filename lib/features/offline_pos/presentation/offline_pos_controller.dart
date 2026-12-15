@@ -473,9 +473,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
           if (transactionId == null || transactionId.isEmpty) {
             // Older print-pending records did not store the ERP ID. Recover it
             // by retrying with the original idempotent client transaction ID.
-            final response = await ref
-                .read(apiProvider)
-                .createSalePayload(accessToken: token, sell: sell);
+            final response = await _submitQueuedKitchenSale(token, sell);
             transactionId =
                 '${response['transaction_id'] ?? response['server_transaction_id'] ?? response['id'] ?? ''}';
             invoiceNo = response['invoice_no']?.toString();
@@ -608,6 +606,46 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
               {'method': paymentMethod, 'amount': sale.total / 100},
             ],
     };
+  }
+
+  Future<Map<String, dynamic>> _submitQueuedKitchenSale(
+    String token,
+    Map<String, dynamic> sell,
+  ) async {
+    final api = ref.read(apiProvider);
+    try {
+      return await api.createSalePayload(accessToken: token, sell: sell);
+    } on ApiException catch (error) {
+      // A missing response can mean ERP already accepted the sale. Change
+      // the register only after ERP explicitly rejects the original one.
+      if (error.message.trim().toLowerCase().replaceFirst(RegExp(r'\.$'), '') !=
+          'no open cash register is available for this sale') {
+        rethrow;
+      }
+
+      final locationId = sell['location_id']?.toString();
+      final register = await api.currentCashRegister(token);
+      final registerId = int.tryParse(register?.id ?? '');
+      if (locationId == null ||
+          locationId.isEmpty ||
+          register?.status.toLowerCase() != 'open' ||
+          register?.locationId != locationId ||
+          registerId == null ||
+          registerId <= 0) {
+        throw ApiException(
+          locationId == null || locationId.isEmpty
+              ? error.message
+              : 'Open an ERP cash register for the queued sale’s original location (ID $locationId), then retry sync.',
+        );
+      }
+      if (sell['cash_register_id']?.toString() == registerId.toString()) {
+        rethrow;
+      }
+      return api.createSalePayload(
+        accessToken: token,
+        sell: {...sell, 'cash_register_id': registerId},
+      );
+    }
   }
 
   Future<String> _token() async {
