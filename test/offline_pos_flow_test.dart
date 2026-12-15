@@ -1,3 +1,5 @@
+import 'package:eazy_pos/features/offline_pos/data/offline_pos_storage.dart';
+import 'package:eazy_pos/features/offline_pos/domain/offline_pos_entities.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:eazy_pos/apis/api.dart';
@@ -109,6 +111,46 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test(
+    'dismisses only confirmed kitchen print requests and persists the queue',
+    () async {
+      OfflineSaleRecord order(String id, String status, {String? serverId}) =>
+          OfflineSaleRecord(
+            localSaleId: id,
+            clientTransactionId: id,
+            provisionalInvoiceRef: id,
+            createdAt: DateTime(2026),
+            payload: const {'_kind': 'kitchen'},
+            status: status,
+            message: 'Previous attempt failed',
+            serverId: serverId,
+          );
+
+      final storage = OfflinePosStorage();
+      await storage.saveQueue([
+        order('confirmed', 'print_pending', serverId: '123'),
+        order('unsynced', 'temp_retry'),
+        order('legacy', 'print_pending'),
+      ]);
+      final container = _container(_OfflineApi());
+      addTearDown(container.dispose);
+      await container.read(offlinePosControllerProvider.future);
+      await container
+          .read(offlinePosControllerProvider.notifier)
+          .dismissSyncedKitchenTickets({'confirmed', 'unsynced', 'legacy'});
+
+      final saved = await storage.load();
+      expect(saved.queue.map((item) => item.status), [
+        'synchronized',
+        'temp_retry',
+        'print_pending',
+      ]);
+      expect(saved.queue.first.serverId, '123');
+      expect(saved.queue.first.message, isNull);
+      expect(saved.awaitingSyncCount, 1);
+    },
+  );
 
   test('prepare, offline checkout, cold restart, and reconnect sync', () async {
     final api = _OfflineApi();

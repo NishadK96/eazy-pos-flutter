@@ -6810,12 +6810,55 @@ class LegacyReportsScreen extends ConsumerWidget {
 
 class SyncScreen extends ConsumerWidget {
   const SyncScreen({super.key});
+  Future<void> _dismissKitchenTickets(
+    BuildContext context,
+    WidgetRef ref,
+    Set<String> ids,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Dismiss pending kitchen tickets?'),
+        content: Text(
+          'Dismiss ${ids.length} pending print requests for sales already in ERP. '
+          'Sales waiting to sync will stay in the queue.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Dismiss tickets'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    try {
+      await ref
+          .read(offlinePosControllerProvider.notifier)
+          .dismissSyncedKitchenTickets(ids);
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.toString())),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(appStoreProvider);
     final offline = ref.watch(offlinePosControllerProvider);
     final register = ref.watch(cashRegisterControllerProvider).value;
     final offlineState = offline.value;
+    final dismissibleTicketIds = <String>{
+      for (final order in offlineState?.queue ?? const [])
+        if (order.canDismissKitchenTicket) order.clientTransactionId,
+    };
     final pendingMessages = {
       for (final order in offlineState?.queue ?? const [])
         if (order.pending && order.message != null) order.message!,
@@ -7040,6 +7083,20 @@ class SyncScreen extends ConsumerWidget {
                                   }
                                 }
                               },
+                      ),
+                    if (dismissibleTicketIds.isNotEmpty)
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.block_outlined),
+                        label: Text(
+                          'Dismiss pending kitchen tickets (${dismissibleTicketIds.length})',
+                        ),
+                        onPressed: offlineState?.syncing == true
+                            ? null
+                            : () => _dismissKitchenTickets(
+                                context,
+                                ref,
+                                dismissibleTicketIds,
+                              ),
                       ),
                     OutlinedButton.icon(
                       onPressed:

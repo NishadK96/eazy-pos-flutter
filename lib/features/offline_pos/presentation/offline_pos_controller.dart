@@ -402,6 +402,28 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     return sale;
   }
 
+  Future<void> dismissSyncedKitchenTickets(Set<String> confirmedIds) async {
+    final current = state.value ?? await future;
+    if (current.syncing || confirmedIds.isEmpty) return;
+
+    final queue = [
+      for (final record in current.queue)
+        if (record.canDismissKitchenTicket &&
+            confirmedIds.contains(record.clientTransactionId))
+          record.copyWith(status: 'synchronized', clearMessage: true)
+        else
+          record,
+    ];
+    state = AsyncData(current.copyWith(syncing: true));
+    try {
+      await _storage.saveQueue(queue);
+      state = AsyncData(current.copyWith(queue: queue));
+    } catch (_) {
+      state = AsyncData(current);
+      rethrow;
+    }
+  }
+
   Future<void> syncNow({bool retryKitchenPrints = false}) async {
     final current = state.value ?? await future;
     if (current.syncing) return;
