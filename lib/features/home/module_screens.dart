@@ -7034,3 +7034,1993 @@ class SyncScreen extends ConsumerWidget {
                       ),
                     if (offlineState?.context != null ||
                         ref.watch(authControllerProvider).asData?.value == 'offline-local-session')
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.cloud_done_outlined),
+                        label: const Text('Use online checkout'),
+                        onPressed: !offlineCheckout ? null : () async {
+                          try {
+                            await ref
+                                .read(offlinePosControllerProvider.notifier)
+                                .resumeOnlineCheckout();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Online checkout selected.'),
+                                ),
+                              );
+                            }
+                          } catch (error) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(error.toString())),
+                              );
+                            }
+                          }
+                        },
+                      ),
+                    OutlinedButton.icon(
+                      onPressed:
+                          (offlineState?.awaitingSyncCount ?? 0) == 0 ||
+                              offlineState?.syncing == true
+                          ? null
+                          : () async {
+                              try {
+                                await ref
+                                    .read(offlinePosControllerProvider.notifier)
+                                    .syncNow();
+                              } catch (error) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(error.toString())),
+                                  );
+                                }
+                              }
+                            },
+                      icon: offlineState?.syncing == true
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.cloud_sync_outlined),
+                      label: Text(
+                        'Sync queued orders (${offlineState?.awaitingSyncCount ?? 0})',
+                      ),
+                    ),
+                    if ((offlineState?.kitchenPrintCount ?? 0) > 0)
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.print_outlined),
+                        label: Text(
+                          'Retry kitchen tickets (${offlineState!.kitchenPrintCount})',
+                        ),
+                        onPressed: offlineState.syncing
+                            ? null
+                            : () async {
+                                try {
+                                  await ref
+                                      .read(
+                                        offlinePosControllerProvider.notifier,
+                                      )
+                                      .syncNow(retryKitchenPrints: true);
+                                } catch (error) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(error.toString())),
+                                    );
+                                  }
+                                }
+                              },
+                      ),
+                    if (dismissibleTicketIds.isNotEmpty)
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.block_outlined),
+                        label: Text(
+                          'Dismiss pending kitchen tickets (${dismissibleTicketIds.length})',
+                        ),
+                        onPressed: offlineState?.syncing == true
+                            ? null
+                            : () => _dismissKitchenTickets(
+                                context,
+                                ref,
+                                dismissibleTicketIds,
+                              ),
+                      ),
+                    OutlinedButton.icon(
+                      onPressed:
+                          offlineState?.ready != true || offline.isLoading
+                          ? null
+                          : () async {
+                              try {
+                                await ref
+                                    .read(offlinePosControllerProvider.notifier)
+                                    .refreshCatalogChanges();
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Offline catalog is up to date.',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              } catch (error) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(error.toString())),
+                                  );
+                                }
+                              }
+                            },
+                      icon: const Icon(Icons.inventory_2_outlined),
+                      label: const Text('Update offline catalog'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          Surface(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        context.tr('Backend data'),
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () =>
+                          ref.invalidate(backendControllerProvider),
+                      icon: const Icon(Icons.sync),
+                      label: Text(context.tr('Sync now')),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.cloud_done_outlined),
+                  title: Text('API-backed mode'),
+                  subtitle: Text(
+                    'Products, categories, customers, sales, stock, and reports are loaded from EazyERP.',
+                  ),
+                  trailing: StatusBadge('Connected'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SettingsScreen extends ConsumerWidget {
+  const SettingsScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(appStoreProvider);
+    final preferredPosMode = ref.watch(posOperatingModeProvider);
+    final roleAccess = ref.watch(posRoleAccessProvider).asData?.value;
+    if (roleAccess?.isVanSalesUser == true) {
+      return const _VanSalesSettings();
+    }
+    final posMode =
+        roleAccess?.effectiveMode(preferredPosMode) ?? preferredPosMode;
+    final business = state.business;
+    final user = state.user;
+    final locationNames = state.locations.map((item) => item.name).join(', ');
+    final sections = [
+      (
+        'Business profile',
+        '${business?.name ?? ''} • ${business?.currencyCode ?? ''} • ${business?.timeZone ?? ''}',
+        Icons.store_outlined,
+        '/settings/business',
+      ),
+      (
+        'Tax settings',
+        business?.taxLabel.isNotEmpty == true
+            ? business!.taxLabel
+            : 'No default business tax',
+        Icons.percent,
+        '/settings/taxes',
+      ),
+      ('Business locations', locationNames, Icons.location_on_outlined, null),
+      (
+        'User & profile',
+        '${user?.name ?? ''} • ${user?.isAdmin == true ? 'Administrator' : user?.username ?? ''}',
+        Icons.person_outline,
+        null,
+      ),
+      (
+        'Subscription & users',
+        'View your package, included users and available seats',
+        Icons.workspace_premium_outlined,
+        '/settings/subscription',
+      ),
+      (
+        'ZATCA e-invoicing',
+        'Device onboarding, compliance status and invoice submissions',
+        Icons.verified_user_outlined,
+        '/zatca',
+      ),
+      (
+        'Printers & documents',
+        'Billing, quotation, kitchen and barcode printer profiles',
+        Icons.print_outlined,
+        '/settings/printers',
+      ),
+    ];
+    return PagePad(
+      child: ListView(
+        children: [
+          const PageTitle(
+            'Settings',
+            subtitle: 'Configure your business and connected services.',
+          ),
+          const SizedBox(height: 18),
+          const AppUpdateSettingsCard(),
+          const SizedBox(height: 10),
+          _PosOperatingModeSettings(
+            mode: posMode,
+            roleAccess: roleAccess,
+            onChanged: (mode) async {
+              await ref.read(posOperatingModeProvider.notifier).setMode(mode);
+              if (context.mounted) {
+                ScaffoldMessenger.of(context)
+                  ..clearSnackBars()
+                  ..showSnackBar(
+                    SnackBar(
+                      duration: const Duration(seconds: 3),
+                      showCloseIcon: true,
+                      content: Text(
+                        '${context.tr(mode.label)} ${context.tr('is now the default POS for this device.')}',
+                      ),
+                    ),
+                  );
+              }
+            },
+          ),
+          const SizedBox(height: 10),
+          _BusinessSaleSettings(
+            allowOverselling: state.allowOverselling,
+            onChanged: (value) async {
+              try {
+                await ref
+                    .read(backendControllerProvider.notifier)
+                    .updateAllowOverselling(value);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        value
+                            ? 'Overselling is enabled for POS sales.'
+                            : 'Overselling is disabled for POS sales.',
+                      ),
+                    ),
+                  );
+                }
+              } catch (error) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text(error.toString())));
+                }
+              }
+            },
+          ),
+          const SizedBox(height: 10),
+          _PaymentMethodSettings(options: state.posPaymentOptions),
+          const SizedBox(height: 10),
+          const _UpiIdSettings(),
+          const SizedBox(height: 10),
+          const _OrderTypeSettings(),
+          const SizedBox(height: 10),
+          const Surface(child: CustomerDisplaySetting()),
+          const SizedBox(height: 10),
+          for (final section in sections)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Surface(
+                child: ListTile(
+                  onTap: section.$4 == null
+                      ? null
+                      : () => context.go(section.$4!),
+                  contentPadding: EdgeInsets.zero,
+                  leading: CircleAvatar(child: Icon(section.$3)),
+                  title: Text(
+                    context.tr(section.$1),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(context.tr(section.$2)),
+                  trailing: section.$4 == null
+                      ? null
+                      : const Icon(Icons.chevron_right),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VanSalesSettings extends ConsumerWidget {
+  const _VanSalesSettings();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final locale = ref.watch(localeProvider).languageCode;
+    return PagePad(
+      child: ListView(
+        children: [
+          const PageTitle(
+            'Settings',
+            subtitle: 'Essential settings for this van sales device.',
+          ),
+          const SizedBox(height: 18),
+          const Surface(child: CustomerDisplaySetting()),
+          const SizedBox(height: 10),
+          const AppUpdateSettingsCard(),
+          const SizedBox(height: 10),
+          Surface(
+            child: Column(
+              children: [
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const CircleAvatar(child: Icon(Icons.language)),
+                  title: Text(
+                    context.tr('Language'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(locale == 'ar' ? 'العربية' : 'English'),
+                  trailing: DropdownButton<String>(
+                    value: locale,
+                    underline: const SizedBox.shrink(),
+                    items: const [
+                      DropdownMenuItem(value: 'en', child: Text('English')),
+                      DropdownMenuItem(value: 'ar', child: Text('العربية')),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        ref.read(localeProvider.notifier).setLanguage(value);
+                      }
+                    },
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const CircleAvatar(
+                    child: Icon(Icons.print_outlined),
+                  ),
+                  title: Text(
+                    context.tr('Printers & documents'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    context.tr('Configure invoice layouts and printers'),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.go('/settings/printers'),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const CircleAvatar(child: Icon(Icons.sync)),
+                  title: Text(
+                    context.tr('Sync & status'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    context.tr('Review connection and pending sales'),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.go('/sync'),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const CircleAvatar(
+                    child: Icon(Icons.account_circle_outlined),
+                  ),
+                  title: Text(
+                    context.tr('Account & logout'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    context.tr('Switch cashier or end this session'),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => showAccountMenu(context, ref),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OrderTypeSettings extends ConsumerWidget {
+  const _OrderTypeSettings();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final enabled = ref.watch(orderTypeSettingsProvider).apply();
+    return Surface(
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const CircleAvatar(child: Icon(Icons.restaurant_menu_rounded)),
+        title: Text(
+          context.tr('POS order types'),
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(
+          enabled.map((item) => context.tr(item.label)).join(' • '),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => showDialog<void>(
+          context: context,
+          builder: (_) => const _OrderTypeSettingsDialog(),
+        ),
+      ),
+    );
+  }
+}
+
+class _OrderTypeSettingsDialog extends ConsumerWidget {
+  const _OrderTypeSettingsDialog();
+
+  IconData _icon(String code) => switch (code) {
+    'Dine in' => Icons.restaurant_outlined,
+    'Delivery' => Icons.local_shipping_outlined,
+    _ => Icons.shopping_bag_outlined,
+  };
+
+  Future<void> _rename(
+    BuildContext context,
+    WidgetRef ref,
+    PosOrderType option,
+  ) async {
+    final controller = TextEditingController(text: option.label);
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(context.tr('Order type name')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 30,
+          decoration: InputDecoration(labelText: context.tr('Display name')),
+          onSubmitted: (value) => Navigator.pop(context, value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.tr('Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: Text(context.tr('Save')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (value != null) {
+      await ref
+          .read(orderTypeSettingsProvider.notifier)
+          .rename(option.code, value);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(orderTypeSettingsProvider);
+    final ordered = settings.copyWith(disabledCodes: const {}).apply();
+    final enabledCount = ordered
+        .where((item) => !settings.disabledCodes.contains(item.code))
+        .length;
+    return AlertDialog(
+      title: Text(context.tr('POS order types')),
+      content: SizedBox(
+        width: 520,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              context.tr(
+                'Choose which order types appear in POS, rename them, and set their order.',
+              ),
+              style: const TextStyle(color: AppColors.muted),
+            ),
+            const SizedBox(height: 12),
+            if (enabledCount > 0) ...[
+              Text(context.tr('Default Kitchen POS order type')),
+              DropdownButton<String>(
+                isExpanded: true,
+                value: settings.kitchenDefault,
+                items: [
+                  for (final option in settings.apply())
+                    DropdownMenuItem(
+                      value: option.code,
+                      child: Text(context.tr(option.label)),
+                    ),
+                ],
+                onChanged: (code) {
+                  if (code != null) {
+                    ref
+                        .read(orderTypeSettingsProvider.notifier)
+                        .setKitchenDefault(code);
+                  }
+                },
+              ),
+            ],
+            for (var index = 0; index < ordered.length; index++) ...[
+              if (index > 0) const Divider(height: 1),
+              Builder(
+                builder: (context) {
+                  final option = ordered[index];
+                  final enabled = !settings.disabledCodes.contains(option.code);
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(_icon(option.code), color: AppColors.primary),
+                    title: Text(
+                      context.tr(option.label),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(option.code),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: context.tr('Move up'),
+                          onPressed: index == 0
+                              ? null
+                              : () => ref
+                                    .read(orderTypeSettingsProvider.notifier)
+                                    .move(ordered, index, index - 1),
+                          icon: const Icon(Icons.keyboard_arrow_up),
+                        ),
+                        IconButton(
+                          tooltip: context.tr('Move down'),
+                          onPressed: index == ordered.length - 1
+                              ? null
+                              : () => ref
+                                    .read(orderTypeSettingsProvider.notifier)
+                                    .move(ordered, index, index + 1),
+                          icon: const Icon(Icons.keyboard_arrow_down),
+                        ),
+                        IconButton(
+                          tooltip: context.tr('Rename'),
+                          onPressed: () => _rename(context, ref, option),
+                          icon: const Icon(Icons.edit_outlined),
+                        ),
+                        Switch(
+                          value: enabled,
+                          onChanged: enabled && enabledCount == 1
+                              ? null
+                              : (value) => ref
+                                    .read(orderTypeSettingsProvider.notifier)
+                                    .setEnabled(option.code, value),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => ref.read(orderTypeSettingsProvider.notifier).reset(),
+          child: Text(context.tr('Reset defaults')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(context.tr('Done')),
+        ),
+      ],
+    );
+  }
+}
+
+class _PaymentMethodSettings extends ConsumerWidget {
+  const _PaymentMethodSettings({required this.options});
+
+  final List<PaymentOption> options;
+
+  IconData _iconFor(String code) => switch (code.toLowerCase()) {
+    'cash' => Icons.payments_outlined,
+    'card' => Icons.credit_card_outlined,
+    'cheque' => Icons.account_balance_wallet_outlined,
+    'bank_transfer' => Icons.account_balance_outlined,
+    'credit' => Icons.wallet_outlined,
+    _ => Icons.more_horiz,
+  };
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(paymentMethodSettingsProvider);
+    final enabled = settings.apply(options);
+    return Surface(
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const CircleAvatar(child: Icon(Icons.point_of_sale_outlined)),
+        title: Text(
+          context.tr('POS payment methods'),
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(
+          enabled.isEmpty
+              ? context.tr('No payment methods enabled')
+              : enabled.map((option) => context.tr(option.label)).join(' • '),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: options.isEmpty
+            ? null
+            : () => showDialog<void>(
+                context: context,
+                builder: (_) => _PaymentMethodSettingsDialog(
+                  options: options,
+                  iconFor: _iconFor,
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+class _UpiIdSettings extends ConsumerWidget {
+  const _UpiIdSettings();
+
+  Future<void> _edit(
+    BuildContext context,
+    WidgetRef ref,
+    String current,
+  ) async {
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => _UpiIdDialog(current: current),
+    );
+    if (value != null) {
+      await ref.read(paymentMethodSettingsProvider.notifier).setUpiId(value);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final upiId = ref.watch(paymentMethodSettingsProvider).upiId;
+    return Surface(
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const CircleAvatar(child: Icon(Icons.qr_code_2)),
+        title: Text(
+          context.tr('UPI payment QR'),
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(
+          upiId.isEmpty ? context.tr('Not configured') : upiId,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => _edit(context, ref, upiId),
+      ),
+    );
+  }
+}
+
+class _UpiIdDialog extends StatefulWidget {
+  const _UpiIdDialog({required this.current});
+
+  final String current;
+
+  @override
+  State<_UpiIdDialog> createState() => _UpiIdDialogState();
+}
+
+class _UpiIdDialogState extends State<_UpiIdDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.current);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(context.tr('UPI payment QR')),
+    content: SizedBox(
+      width: 440,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            context.tr(
+              'Add the UPI ID used to generate payment QR codes. UPI supports INR payments only.',
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: TextInputType.emailAddress,
+            decoration: InputDecoration(
+              labelText: context.tr('UPI ID'),
+              hintText: 'merchant@bank',
+              prefixIcon: const Icon(Icons.qr_code_2),
+              border: const OutlineInputBorder(),
+            ),
+            onSubmitted: (value) => Navigator.pop(context, value.trim()),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(context.tr('Cancel')),
+      ),
+      if (widget.current.isNotEmpty)
+        TextButton(
+          onPressed: () => Navigator.pop(context, ''),
+          child: Text(context.tr('Remove')),
+        ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _controller.text.trim()),
+        child: Text(context.tr('Save')),
+      ),
+    ],
+  );
+}
+
+class _PaymentMethodSettingsDialog extends ConsumerWidget {
+  const _PaymentMethodSettingsDialog({
+    required this.options,
+    required this.iconFor,
+  });
+
+  final List<PaymentOption> options;
+  final IconData Function(String code) iconFor;
+
+  Future<void> _rename(
+    BuildContext context,
+    WidgetRef ref,
+    PaymentOption option,
+    String currentLabel,
+  ) async {
+    final controller = TextEditingController(text: currentLabel);
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(context.tr('Payment method name')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 40,
+          decoration: InputDecoration(labelText: context.tr('Display name')),
+          onSubmitted: (value) => Navigator.pop(context, value.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.tr('Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: Text(context.tr('Save')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (value != null) {
+      await ref
+          .read(paymentMethodSettingsProvider.notifier)
+          .rename(option.code, value == option.label ? null : value);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(paymentMethodSettingsProvider);
+    final ordered = settings.copyWith(disabledCodes: const {}).apply(options);
+    final enabledCount = ordered
+        .where(
+          (option) =>
+              !settings.disabledCodes.contains(option.code.toLowerCase()),
+        )
+        .length;
+    return AlertDialog(
+      titlePadding: const EdgeInsets.fromLTRB(24, 22, 8, 10),
+      title: Row(
+        children: [
+          const Expanded(child: Text('POS payment methods')),
+          IconButton(
+            tooltip: context.tr('Close'),
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
+      contentPadding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+      content: SizedBox(
+        width: 560,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              context.tr(
+                'Choose which methods appear at checkout, change their display names, and set their order.',
+              ),
+              style: const TextStyle(color: AppColors.muted),
+            ),
+            const SizedBox(height: 14),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: ordered.length,
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final option = ordered[index];
+                  final code = option.code.toLowerCase();
+                  final isEnabled = !settings.disabledCodes.contains(code);
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(iconFor(code), color: AppColors.primary),
+                    title: Text(
+                      option.label,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(code),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: context.tr('Move up'),
+                          onPressed: index == 0
+                              ? null
+                              : () => ref
+                                    .read(
+                                      paymentMethodSettingsProvider.notifier,
+                                    )
+                                    .move(ordered, index, index - 1),
+                          icon: const Icon(Icons.keyboard_arrow_up),
+                        ),
+                        IconButton(
+                          tooltip: context.tr('Move down'),
+                          onPressed: index == ordered.length - 1
+                              ? null
+                              : () => ref
+                                    .read(
+                                      paymentMethodSettingsProvider.notifier,
+                                    )
+                                    .move(ordered, index, index + 1),
+                          icon: const Icon(Icons.keyboard_arrow_down),
+                        ),
+                        IconButton(
+                          tooltip: context.tr('Rename'),
+                          onPressed: () => _rename(
+                            context,
+                            ref,
+                            options.firstWhere(
+                              (item) => item.code.toLowerCase() == code,
+                            ),
+                            option.label,
+                          ),
+                          icon: const Icon(Icons.edit_outlined),
+                        ),
+                        Switch(
+                          value: isEnabled,
+                          onChanged: isEnabled && enabledCount == 1
+                              ? null
+                              : (value) => ref
+                                    .read(
+                                      paymentMethodSettingsProvider.notifier,
+                                    )
+                                    .setEnabled(code, value),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () =>
+              ref.read(paymentMethodSettingsProvider.notifier).reset(),
+          child: Text(context.tr('Reset defaults')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(context.tr('Done')),
+        ),
+      ],
+    );
+  }
+}
+
+class _PosOperatingModeSettings extends StatelessWidget {
+  const _PosOperatingModeSettings({
+    required this.mode,
+    required this.roleAccess,
+    required this.onChanged,
+  });
+
+  final PosOperatingMode mode;
+  final PosRoleAccess? roleAccess;
+  final Future<void> Function(PosOperatingMode mode) onChanged;
+
+  @override
+  Widget build(BuildContext context) => Surface(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const CircleAvatar(child: Icon(Icons.devices_outlined)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.tr('POS operating mode'),
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    context.tr(
+                      'Choose which sales workspace this device opens from POS and New sale actions.',
+                    ),
+                    style: const TextStyle(color: AppColors.muted),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final compact = constraints.maxWidth < 560;
+            final options = [
+              if (roleAccess?.allows(PosOperatingMode.retail) == true)
+                _PosModeOption(
+                  mode: PosOperatingMode.retail,
+                  selected: mode == PosOperatingMode.retail,
+                  icon: Icons.point_of_sale_outlined,
+                  title: 'Retail POS',
+                  subtitle: 'Products, cart, payment and customer checkout',
+                  onTap: onChanged,
+                ),
+              if (roleAccess?.allows(PosOperatingMode.kitchen) == true)
+                _PosModeOption(
+                  mode: PosOperatingMode.kitchen,
+                  selected: mode == PosOperatingMode.kitchen,
+                  icon: Icons.soup_kitchen_outlined,
+                  title: 'Kitchen POS',
+                  subtitle:
+                      'Tables, guests, modifiers, KOT and kitchen routing',
+                  onTap: onChanged,
+                ),
+              if (fuelPosEnabled &&
+                  roleAccess?.allows(PosOperatingMode.fuel) == true)
+                _PosModeOption(
+                  mode: PosOperatingMode.fuel,
+                  selected: mode == PosOperatingMode.fuel,
+                  icon: Icons.local_gas_station_outlined,
+                  title: 'Fuel POS',
+                  subtitle: 'Litres or amount billing for fuel stations',
+                  onTap: onChanged,
+                ),
+              if (roleAccess?.allows(PosOperatingMode.van) == true)
+                _PosModeOption(
+                  mode: PosOperatingMode.van,
+                  selected: mode == PosOperatingMode.van,
+                  icon: Icons.local_shipping_outlined,
+                  title: 'Van POS',
+                  subtitle: 'Mobile route sales from the selected van location',
+                  onTap: onChanged,
+                ),
+            ];
+            if (options.isEmpty) {
+              return const Text(
+                'No POS workspace is assigned to this account. Ask an administrator to assign a Retail, Kitchen, Fuel, or Van role.',
+                style: TextStyle(color: AppColors.muted),
+              );
+            }
+            if (compact) {
+              return Column(
+                children: [
+                  for (final option in options) ...[
+                    option,
+                    const SizedBox(height: 8),
+                  ],
+                ],
+              );
+            }
+            return Row(
+              children: [
+                for (final option in options) ...[
+                  Expanded(child: option),
+                  const SizedBox(width: 10),
+                ],
+              ],
+            );
+          },
+        ),
+      ],
+    ),
+  );
+}
+
+class _PosModeOption extends StatelessWidget {
+  const _PosModeOption({
+    required this.mode,
+    required this.selected,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final PosOperatingMode mode;
+  final bool selected;
+  final IconData icon;
+  final String title, subtitle;
+  final Future<void> Function(PosOperatingMode mode) onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: selected ? const Color(0xFFE1F1EC) : Colors.white,
+    shape: RoundedRectangleBorder(
+      side: BorderSide(
+        color: selected ? AppColors.primary : const Color(0xFFDCE5E2),
+        width: selected ? 1.5 : 1,
+      ),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: selected ? null : () => onTap(mode),
+      child: Padding(
+        padding: const EdgeInsets.all(13),
+        child: Row(
+          children: [
+            Icon(icon, color: AppColors.primary),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.tr(title),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    context.tr(subtitle),
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              selected
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked,
+              color: selected ? AppColors.primary : AppColors.muted,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class BusinessSettingsScreen extends ConsumerStatefulWidget {
+  const BusinessSettingsScreen({super.key});
+
+  @override
+  ConsumerState<BusinessSettingsScreen> createState() =>
+      _BusinessSettingsScreenState();
+}
+
+class _BusinessSettingsScreenState
+    extends ConsumerState<BusinessSettingsScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  final _taxNumber = TextEditingController();
+  final _crn = TextEditingController();
+  final _defaultPhone = TextEditingController();
+  final _defaultAddressEn = TextEditingController();
+  final _defaultAddressAr = TextEditingController();
+  final _locationPhone = TextEditingController();
+  final _locationAddressEn = TextEditingController();
+  final _locationAddressAr = TextEditingController();
+  bool _identityEnabled = false;
+  bool _showBusinessName = true;
+  bool _showVat = true;
+  bool _showCrn = true;
+  bool _showPhone = true;
+  bool _showAddress = true;
+  String? _locationId;
+  LocationInvoiceIdentity? _locationIdentity;
+  bool _loadingLocation = false;
+  ConnectorAccess? _access;
+  bool _loading = true;
+  bool _saving = false;
+  Object? _error;
+
+  bool get _canEdit => _access?.allows('business_settings.access') == true;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(_load);
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _taxNumber.dispose();
+    _crn.dispose();
+    _defaultPhone.dispose();
+    _defaultAddressEn.dispose();
+    _defaultAddressAr.dispose();
+    _locationPhone.dispose();
+    _locationAddressEn.dispose();
+    _locationAddressAr.dispose();
+    super.dispose();
+  }
+
+  Future<T> _authorized<T>(
+    Future<T> Function(Api api, String token) request,
+  ) async {
+    var token = await ref.read(authControllerProvider.future);
+    if (token == null || token.isEmpty || token == 'offline-local-session') {
+      throw const ApiException('Business settings require an online session.');
+    }
+    final api = ref.read(apiProvider);
+    try {
+      return await request(api, token);
+    } on ApiException catch (error) {
+      if (error.statusCode != 401) rethrow;
+      token = await ref
+          .read(authControllerProvider.notifier)
+          .refreshAccessToken();
+      return request(api, token);
+    }
+  }
+
+  Future<void> _load() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final results = await _authorized(
+        (api, token) => Future.wait<Object>([
+          api.businessSettings(token),
+          api.connectorAccess(token),
+        ]),
+      );
+      if (!mounted) return;
+      final settings = results[0] as BusinessSettings;
+      _access = results[1] as ConnectorAccess;
+      _name.text = settings.name;
+      _taxNumber.text = settings.taxNumber;
+      final identity = settings.invoiceIdentity;
+      _identityEnabled = identity.enabled;
+      _crn.text = identity.commercialRegistrationNumber;
+      _defaultPhone.text = identity.defaultPhone;
+      _defaultAddressEn.text = identity.defaultAddressEn;
+      _defaultAddressAr.text = identity.defaultAddressAr;
+      _showBusinessName = identity.showBusinessName;
+      _showVat = identity.showVatNumber;
+      _showCrn = identity.showCrn;
+      _showPhone = identity.showPhone;
+      _showAddress = identity.showAddress;
+      final locations = ref.read(appStoreProvider).locations;
+      _locationId ??= locations.firstOrNull?.id;
+      if (_locationId != null) await _loadLocation(_locationId!);
+    } catch (error) {
+      if (mounted) _error = error;
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _save() async {
+    if (!_canEdit || _saving || !_formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _saving = true);
+    try {
+      final settings = await ref
+          .read(backendControllerProvider.notifier)
+          .updateBusinessSettings(
+            name: _name.text.trim(),
+            taxNumber: _taxNumber.text.trim(),
+            invoiceIdentity: InvoiceIdentitySettings(
+              enabled: _identityEnabled,
+              commercialRegistrationNumber: _crn.text.trim(),
+              defaultPhone: _defaultPhone.text.trim(),
+              defaultAddressEn: _defaultAddressEn.text.trim(),
+              defaultAddressAr: _defaultAddressAr.text.trim(),
+              showBusinessName: _showBusinessName,
+              showVatNumber: _showVat,
+              showCrn: _showCrn,
+              showPhone: _showPhone,
+              showAddress: _showAddress,
+            ),
+          );
+      if (!mounted) return;
+      _name.text = settings.name;
+      _taxNumber.text = settings.taxNumber;
+      final identity = settings.invoiceIdentity;
+      _identityEnabled = identity.enabled;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Business settings updated.')),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _loadLocation(String locationId) async {
+    if (mounted) setState(() => _loadingLocation = true);
+    try {
+      final identity = await _authorized(
+        (api, token) => api.locationInvoiceIdentity(
+          accessToken: token,
+          locationId: locationId,
+        ),
+      );
+      if (!mounted || _locationId != locationId) return;
+      _locationIdentity = identity;
+      _locationPhone.text = identity.phoneOverride;
+      _locationAddressEn.text = identity.addressEnOverride;
+      _locationAddressAr.text = identity.addressArOverride;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingLocation = false);
+    }
+  }
+
+  Future<void> _saveLocation() async {
+    final locationId = _locationId;
+    if (!_canEdit || _saving || locationId == null) return;
+    setState(() => _saving = true);
+    try {
+      final identity = await _authorized(
+        (api, token) => api.updateLocationInvoiceIdentity(
+          accessToken: token,
+          locationId: locationId,
+          phone: _locationPhone.text,
+          addressEn: _locationAddressEn.text,
+          addressAr: _locationAddressAr.text,
+        ),
+      );
+      if (!mounted) return;
+      setState(() => _locationIdentity = identity);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Location invoice identity updated.')),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PagePad(
+    child: ListView(
+      children: [
+        Row(
+          children: [
+            IconButton(
+              onPressed: () => context.go('/settings'),
+              tooltip: context.tr('Settings'),
+              icon: const Icon(Icons.arrow_back),
+            ),
+            const Expanded(
+              child: PageTitle(
+                'Business settings',
+                subtitle: 'Update the company details shown on documents.',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        if (_loading)
+          const Center(child: CircularProgressIndicator())
+        else if (_error != null)
+          Surface(
+            child: Column(
+              children: [
+                const Icon(Icons.cloud_off_outlined, size: 38),
+                const SizedBox(height: 10),
+                Text(_error.toString(), textAlign: TextAlign.center),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: _load,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry'),
+                ),
+              ],
+            ),
+          )
+        else ...[
+          if (!_canEdit) ...[
+            Surface(
+              child: const Row(
+                children: [
+                  Icon(Icons.lock_outline, color: Color(0xFF9A5B00)),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'You can view these details, but Business Settings permission is required to change them.',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          Surface(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Company information',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'These values are stored in EazyERP and may appear on invoices and receipts.',
+                    style: TextStyle(color: AppColors.muted),
+                  ),
+                  const SizedBox(height: 18),
+                  TextFormField(
+                    controller: _name,
+                    enabled: _canEdit && !_saving,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'Company name',
+                      prefixIcon: Icon(Icons.store_outlined),
+                    ),
+                    validator: (value) => value == null || value.trim().isEmpty
+                        ? 'Company name is required.'
+                        : null,
+                  ),
+                  const SizedBox(height: 14),
+                  TextFormField(
+                    controller: _taxNumber,
+                    enabled: _canEdit && !_saving,
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) => _save(),
+                    decoration: const InputDecoration(
+                      labelText: 'Tax number',
+                      hintText: 'Leave empty to remove it',
+                      prefixIcon: Icon(Icons.badge_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'The tax number is validated using the business country configured in EazyERP.',
+                    style: TextStyle(color: AppColors.muted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 22),
+                  const Divider(),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Use shared invoice identity'),
+                    subtitle: const Text(
+                      'When enabled, these details and visibility settings override identity fields in invoice layouts.',
+                    ),
+                    value: _identityEnabled,
+                    onChanged: _canEdit && !_saving
+                        ? (value) => setState(() => _identityEnabled = value)
+                        : null,
+                  ),
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 14,
+                    children: [
+                      SizedBox(
+                        width: 330,
+                        child: TextFormField(
+                          controller: _crn,
+                          enabled: _canEdit && !_saving,
+                          decoration: const InputDecoration(
+                            labelText: 'Commercial registration number',
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 330,
+                        child: TextFormField(
+                          controller: _defaultPhone,
+                          enabled: _canEdit && !_saving,
+                          decoration: const InputDecoration(
+                            labelText: 'Default phone',
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 430,
+                        child: TextFormField(
+                          controller: _defaultAddressEn,
+                          enabled: _canEdit && !_saving,
+                          decoration: const InputDecoration(
+                            labelText: 'Default address (English)',
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 430,
+                        child: TextFormField(
+                          controller: _defaultAddressAr,
+                          enabled: _canEdit && !_saving,
+                          textDirection: TextDirection.rtl,
+                          decoration: const InputDecoration(
+                            labelText: 'Default address (Arabic)',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Fields shown on invoices',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      FilterChip(
+                        label: const Text('Business name'),
+                        selected: _showBusinessName,
+                        onSelected: _canEdit && !_saving
+                            ? (value) =>
+                                  setState(() => _showBusinessName = value)
+                            : null,
+                      ),
+                      FilterChip(
+                        label: const Text('VAT number'),
+                        selected: _showVat,
+                        onSelected: _canEdit && !_saving
+                            ? (value) => setState(() => _showVat = value)
+                            : null,
+                      ),
+                      FilterChip(
+                        label: const Text('CRN'),
+                        selected: _showCrn,
+                        onSelected: _canEdit && !_saving
+                            ? (value) => setState(() => _showCrn = value)
+                            : null,
+                      ),
+                      FilterChip(
+                        label: const Text('Phone'),
+                        selected: _showPhone,
+                        onSelected: _canEdit && !_saving
+                            ? (value) => setState(() => _showPhone = value)
+                            : null,
+                      ),
+                      FilterChip(
+                        label: const Text('Address'),
+                        selected: _showAddress,
+                        onSelected: _canEdit && !_saving
+                            ? (value) => setState(() => _showAddress = value)
+                            : null,
+                      ),
+                    ],
+                  ),
+                  if (_canEdit) ...[
+                    const SizedBox(height: 20),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: FilledButton.icon(
+                        onPressed: _saving ? null : _save,
+                        icon: _saving
+                            ? const SizedBox.square(
+                                dimension: 17,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.save_outlined),
+                        label: Text(_saving ? 'Saving…' : 'Save changes'),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Surface(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Location invoice identity',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Optional phone and address overrides for one business location. Empty values use the shared defaults.',
+                  style: TextStyle(color: AppColors.muted),
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  key: ValueKey(_locationId),
+                  initialValue: _locationId,
+                  decoration: const InputDecoration(
+                    labelText: 'Business location',
+                  ),
+                  items: ref
+                      .watch(appStoreProvider)
+                      .locations
+                      .map(
+                        (location) => DropdownMenuItem(
+                          value: location.id,
+                          child: Text(location.name),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: _loadingLocation
+                      ? null
+                      : (value) {
+                          if (value == null) return;
+                          setState(() => _locationId = value);
+                          _loadLocation(value);
+                        },
+                ),
+                const SizedBox(height: 14),
+                if (_loadingLocation)
+                  const LinearProgressIndicator()
+                else ...[
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 14,
+                    children: [
+                      SizedBox(
+                        width: 330,
+                        child: TextFormField(
+                          controller: _locationPhone,
+                          enabled: _canEdit && !_saving,
+                          decoration: InputDecoration(
+                            labelText: 'Phone override',
+                            hintText: _locationIdentity?.effectivePhone,
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 430,
+                        child: TextFormField(
+                          controller: _locationAddressEn,
+                          enabled: _canEdit && !_saving,
+                          decoration: InputDecoration(
+                            labelText: 'Address override (English)',
+                            hintText: _locationIdentity?.effectiveAddressEn,
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 430,
+                        child: TextFormField(
+                          controller: _locationAddressAr,
+                          enabled: _canEdit && !_saving,
+                          textDirection: TextDirection.rtl,
+                          decoration: InputDecoration(
+                            labelText: 'Address override (Arabic)',
+                            hintText: _locationIdentity?.effectiveAddressAr,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_canEdit) ...[
+                    const SizedBox(height: 18),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: FilledButton.icon(
+                        onPressed: _saving ? null : _saveLocation,
+                        icon: const Icon(Icons.save_outlined),
+                        label: const Text('Save location override'),
+                      ),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+class TaxSettingsScreen extends ConsumerStatefulWidget {
+  const TaxSettingsScreen({super.key});
+
+  @override
+  ConsumerState<TaxSettingsScreen> createState() => _TaxSettingsScreenState();
+}
+
+class _TaxSettingsScreenState extends ConsumerState<TaxSettingsScreen> {
+  List<LookupOption> _taxes = const [];
+  ConnectorAccess? _access;
+  bool _loading = true;
+  bool _saving = false;
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(_load);
+  }
+
+  Future<T> _authorized<T>(
+    Future<T> Function(Api api, String token) request,
+  ) async {
+    var token = await ref.read(authControllerProvider.future);
+    if (token == null || token.isEmpty || token == 'offline-local-session') {
+      throw const ApiException('Tax settings require an online session.');
+    }
+    final api = ref.read(apiProvider);
+    try {
+      return await request(api, token);
+    } on ApiException catch (error) {
+      if (error.statusCode != 401) rethrow;
+      token = await ref
+          .read(authControllerProvider.notifier)
+          .refreshAccessToken();
+      return request(api, token);
+    }
+  }
+
+  Future<void> _load() async {
+    if (mounted)
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    try {
+      final results = await _authorized(
+        (api, token) =>
+            Future.wait<Object>([api.taxes(token), api.connectorAccess(token)]),
+      );
+      if (!mounted) return;
+      _taxes = results[0] as List<LookupOption>;
+      _access = results[1] as ConnectorAccess;
+      ref.read(appStoreProvider.notifier).replaceTaxes(_taxes);
+    } catch (error) {
+      if (mounted) _error = error;
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  bool _allows(String permission) => _access?.allows(permission) == true;
+
+  Future<void> _edit([LookupOption? tax]) async {
+    final canSave = _allows(
+      tax == null ? 'tax_rate.create' : 'tax_rate.update',
+    );
+    if (!canSave || _saving) return;
+    final name = TextEditingController(text: tax?.name ?? '');
+    final amount = TextEditingController(text: tax?.value?.toString() ?? '');
+    final result = await showDialog<({String name, double amount})>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tax == null ? 'Add tax rate' : 'Edit tax rate'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: name,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Tax name'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: amount,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Rate',
+                  suffixText: '%',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final value = double.tryParse(amount.text.trim());
+              if (name.text.trim().isEmpty ||
+                  value == null ||
+                  value < 0 ||
+                  value > 100)
+                return;
+              Navigator.pop(dialogContext, (
+                name: name.text.trim(),
+                amount: value,
+              ));
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    name.dispose();
+    amount.dispose();
+    if (result == null) return;
+    await _mutate(
+      (api, token) => tax == null
+          ? api.createTax(
+              accessToken: token,
+              name: result.name,
+              amount: result.amount,
+            )
+          : api.updateTax(
+              accessToken: token,
+              id: tax.id,
+              name: result.name,
+              amount: result.amount,
+            ),
+    );
+  }
+
+  Future<void> _delete(LookupOption tax) async {
+    if (!_allows('tax_rate.delete') || _saving) return;
+    final confirmed =
+        await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Delete tax rate?'),
+            content: Text(
+              'Delete ${tax.name}? Existing transactions will not be changed.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Delete'),
+              ),
+            ],
+          ),
+        ) ==
+        true;
+    if (confirmed)
+      await _mutate(
+        (api, token) => api.deleteTax(accessToken: token, id: tax.id),
+      );
+  }
+
+  Future<void> _mutate(
+    Future<void> Function(Api api, String token) action,
+  ) async {
+    setState(() => _saving = true);
+    try {
+      await _authorized(action);
+      await _load();
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Tax settings updated.')));
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PagePad(
+      child: ListView(
+        children: [
+          Row(
+            children: [
+              IconButton(
+                onPressed: () => context.go('/settings'),
+                tooltip: context.tr('Settings'),
+                icon: const Icon(Icons.arrow_back),
+              ),
+              const Expanded(child: PageTitle('Tax settings')),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Surface(
+            child: Text(
+              _access == null
+                  ? 'Tax rates are synchronized with EazyERP.'
+                  : 'Your EazyERP permissions control which tax rates you can create, edit, or delete.',
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (_loading)
+            const Center(child: CircularProgressIndicator())
+          else if (_error != null)
+            Surface(
+              child: Column(
+                children: [
+                  Text(_error.toString()),
+                  TextButton(onPressed: _load, child: const Text('Retry')),
+                ],
+              ),
+            )
+          else if (_taxes.isEmpty)
+            const EmptyState('No tax rates are available.')
+          else
+            for (final tax in _taxes)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Surface(
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.percent),
+                    title: Text(tax.name),
+                    onTap: _allows('tax_rate.update') ? () => _edit(tax) : null,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${tax.value ?? 0}%',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        if (_allows('tax_rate.update'))
+                          IconButton(
+                            onPressed: _saving ? null : () => _edit(tax),
+                            icon: const Icon(Icons.edit_outlined),
+                          ),
+                        if (_allows('tax_rate.delete'))
+                          IconButton(
+                            onPressed: _saving ? null : () => _delete(tax),
+                            icon: const Icon(Icons.delete_outline),
+                            color: AppColors.danger,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          const SizedBox(height: 12),
+          if (_allows('tax_rate.create'))
+            FilledButton.icon(
+              onPressed: _saving ? null : () => _edit(),
+              icon: const Icon(Icons.add),
+              label: const Text('Add tax rate'),
+            ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () =>
+                context.go(ref.read(posOperatingModeProvider).route),
+            icon: const Icon(Icons.point_of_sale),
+            label: const Text('Open POS'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BusinessSaleSettings extends StatefulWidget {
+  const _BusinessSaleSettings({
+    required this.allowOverselling,
+    required this.onChanged,
+  });
+
+  final bool allowOverselling;
+  final Future<void> Function(bool value) onChanged;
+
+  @override
+  State<_BusinessSaleSettings> createState() => _BusinessSaleSettingsState();
+}
+
+class _BusinessSaleSettingsState extends State<_BusinessSaleSettings> {
+  bool saving = false;
+
+  @override
+  Widget build(BuildContext context) => Surface(
+    child: SwitchListTile.adaptive(
+      value: widget.allowOverselling,
+      onChanged: saving
+          ? null
+          : (value) async {
+              setState(() => saving = true);
+              try {
+                await widget.onChanged(value);
+              } finally {
+                if (mounted) setState(() => saving = false);
+              }
+            },
+      contentPadding: EdgeInsets.zero,
+      secondary: saving
+          ? const SizedBox.square(
+              dimension: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const CircleAvatar(child: Icon(Icons.inventory_outlined)),
+      title: const Text(
+        'Allow overselling',
+        style: TextStyle(fontWeight: FontWeight.w800),
+      ),
+      subtitle: const Text(
+        'When enabled, POS users can complete a sale even when available stock is zero. This changes the ERP business setting for all POS users.',
+      ),
+    ),
+  );
+}
