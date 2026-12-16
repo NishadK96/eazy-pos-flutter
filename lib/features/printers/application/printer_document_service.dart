@@ -791,6 +791,7 @@ class PrinterDocumentService {
     bool arabic = false,
     String? fallbackBusinessName,
     String? fallbackVatNumber,
+    String? phaseOneQr,
   }) async {
     final manifest = bundle.manifest;
     final locale = _map(manifest['locale']);
@@ -1095,7 +1096,7 @@ class PrinterDocumentService {
           pw.Center(
             child: pw.BarcodeWidget(
               barcode: pw.Barcode.qrCode(),
-              data: provisionalReceiptQrData(sale, businessName),
+              data: phaseOneQr ?? provisionalReceiptQrData(sale, businessName),
               width: 72,
               height: 72,
             ),

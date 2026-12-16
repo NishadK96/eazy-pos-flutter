@@ -15,11 +15,15 @@ typedef _Json = Map<String, dynamic>;
 
 class ConnectorReceiptLayout {
   ConnectorReceiptLayout(this._receipt)
-    : _spec = _object(_receipt['local_render']);
+    : _spec = _object(_receipt['local_render']),
+      _phaseOneQr = null;
 
-  ConnectorReceiptLayout.provisional(Map<String, dynamic> spec)
-    : _receipt = const {},
-      _spec = spec;
+  ConnectorReceiptLayout.provisional(
+    Map<String, dynamic> spec, {
+    String? phaseOneQr,
+  }) : _receipt = const {},
+       _spec = spec,
+       _phaseOneQr = phaseOneQr;
 
   static const designs = {
     'arabic-simple-80mm': 80,
@@ -51,6 +55,7 @@ class ConnectorReceiptLayout {
   static final _fonts = <String, Future<void>>{};
   static final _arabic = RegExp(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]+');
 
+  final String? _phaseOneQr;
   final _Json _receipt;
   final _Json _spec;
   String? get design => _spec['source_design'] as String?;
@@ -169,7 +174,27 @@ class ConnectorReceiptLayout {
           margin: margins,
           build: (_) => pw.Align(
             alignment: pw.Alignment.topCenter,
-            child: pw.SizedBox(width: printable, child: widget),
+            child: pw.SizedBox(
+              width: printable,
+              child: _phaseOneQr == null
+                  ? widget
+                  : pw.Column(
+                      mainAxisSize: pw.MainAxisSize.min,
+                      children: [
+                        widget,
+                        pw.SizedBox(height: 8),
+                        pw.Padding(
+                          padding: const pw.EdgeInsets.all(8),
+                          child: pw.BarcodeWidget(
+                            barcode: pw.Barcode.qrCode(),
+                            data: _phaseOneQr,
+                            width: 76,
+                            height: 76,
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
           ),
         ),
       );
