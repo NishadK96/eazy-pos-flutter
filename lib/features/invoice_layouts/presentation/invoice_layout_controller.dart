@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:flutter/foundation.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:printing/printing.dart';
 
 import '../../../apis/api.dart';
@@ -12,6 +13,8 @@ import '../../printers/application/printer_document_service.dart';
 import '../../printers/application/android_bluetooth_printer.dart';
 import '../../printers/domain/printer_settings.dart';
 import '../../store/app_store.dart';
+import '../../zatca/presentation/zatca_controller.dart';
+import '../../offline_pos/domain/provisional_receipt_qr.dart';
 import '../domain/invoice_layout_entities.dart';
 import '../data/offline_invoice_layout_repository.dart';
 import '../application/offline_ar_receipt.dart';
@@ -111,6 +114,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             documentType: 'pos',
           ),
     );
+    await _prepareOfflineQrIdentity(locationId);
     await _cacheOfflineLayouts(catalog);
     final provider = offlineProvisionalLayoutsProvider(locationId);
     ref.invalidate(provider);
@@ -121,6 +125,51 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       );
     }
     return layouts.length;
+  }
+
+  String _offlineQrKey(String locationId) => 'offline_phase_one_qr.$locationId';
+
+  Future<void> _prepareOfflineQrIdentity(String locationId) async {
+    final preferences = await SharedPreferences.getInstance();
+    final key = _offlineQrKey(locationId);
+    await preferences.remove(key);
+    try {
+      final status = await _authorized(
+        (token) => ref.read(apiProvider).zatcaStatus(token),
+      );
+      if (status.locations.any((location) => location.configured)) return;
+      if (status.installed &&
+          status.subscriptionEnabled &&
+          !status.locations.any((location) => location.id == locationId)) {
+        return;
+      }
+      final business = await _authorized(
+        (token) => ref.read(apiProvider).businessDetails(token),
+      );
+      final seller = business.nameAr.trim().isNotEmpty
+          ? business.nameAr.trim()
+          : business.name.trim().isNotEmpty
+          ? business.name.trim()
+          : business.nameEn.trim();
+      await preferences.setStringList(key, [seller, business.taxNumber.trim()]);
+    } catch (_) {
+      // Preparation can still cache layouts when ERP cannot confirm fiscal mode.
+    }
+  }
+
+  Future<String?> _offlinePhaseOneQr(Sale sale, String locationId) async {
+    final status = ref.read(zatcaControllerProvider).asData?.value;
+    if (status?.locations.any((location) => location.configured) == true) {
+      return null;
+    }
+    final preferences = await SharedPreferences.getInstance();
+    final identity = preferences.getStringList(_offlineQrKey(locationId));
+    if (identity == null || identity.length != 2) return null;
+    final currentVat = ref.read(appStoreProvider).business?.taxNumber.trim();
+    if (currentVat?.isNotEmpty == true && currentVat != identity[1]) {
+      return null;
+    }
+    return phaseOneReceiptQrData(sale, identity[0], identity[1]);
   }
 
   Future<List<ErpInvoiceDesign>> designs() => _authorized(
@@ -634,8 +683,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             ? preferred : null) ??
         await repository.load(locationId, documentType) ??
         OfflineTemplateCatalog.bundle(locationId, documentType);
+    final phaseOneQr = await _offlinePhaseOneQr(sale, locationId);
     final provisional = await _renderProvisional(
-      sale, offlineLayout, arabic: arabic,
+      sale, offlineLayout, arabic: arabic, phaseOneQr: phaseOneQr,
     );
     final layoutId = (offlineLayout.manifest['layout'] as Map?)?['id'];
     onReceiptTiming?.call(
@@ -670,6 +720,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             sale,
             offlineLayout,
             arabic: arabic,
+            phaseOneQr: phaseOneQr,
             fallbackBusinessName: arabicBusinessName.isNotEmpty
                 ? arabicBusinessName
                 : businessName == 'Eazy POS' && cachedBusinessName.isNotEmpty
@@ -691,6 +742,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
                 : cachedVat,
             cashierName: store.user?.name ?? '',
             layout: offlineLayout,
+            phaseOneQr: phaseOneQr,
           );
     return ErpInvoicePdf(
       bytes: bytes,
@@ -706,7 +758,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
   final _verifiedProvisionalHashes = Expando<String>();
 
   Future<Uint8List?> _renderProvisional(
-    Sale sale, OfflineInvoiceLayoutBundle bundle, {required bool arabic}
+    Sale sale, OfflineInvoiceLayoutBundle bundle, {required bool arabic, String? phaseOneQr}
   ) async {
     final spec = bundle.manifest['provisional_render'];
     if (sale.serverId != null ||
@@ -839,7 +891,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         return null;
     }
     try {
-      return await ConnectorReceiptLayout.provisional({...spec, 'values': values})
+      return await ConnectorReceiptLayout.provisional({...spec, 'values': values}, phaseOneQr: phaseOneQr)
           .pdf((asset) async {
             final bytes = bundle.assets[asset['id']];
             if (bytes == null || bytes.length != asset['size_bytes']) return null;

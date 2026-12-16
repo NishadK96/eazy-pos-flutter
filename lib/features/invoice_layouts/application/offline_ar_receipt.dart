@@ -27,6 +27,7 @@ abstract final class OfflineArabicReceipt {
     required String vatNumber,
     required String cashierName,
     OfflineInvoiceLayoutBundle? layout,
+    String? phaseOneQr,
   }) async {
     final html = await renderHtml(
       sale: sale,
@@ -34,6 +35,7 @@ abstract final class OfflineArabicReceipt {
       vatNumber: vatNumber,
       cashierName: cashierName,
       layout: layout,
+      phaseOneQr: phaseOneQr,
     );
     try {
       final info = await Printing.info();
@@ -53,6 +55,7 @@ abstract final class OfflineArabicReceipt {
       vatNumber: vatNumber,
       cashierName: cashierName,
       layout: layout,
+      phaseOneQr: phaseOneQr,
     );
   }
 
@@ -62,6 +65,7 @@ abstract final class OfflineArabicReceipt {
     required String vatNumber,
     required String cashierName,
     OfflineInvoiceLayoutBundle? layout,
+    String? phaseOneQr,
   }) async {
     var html = await rootBundle.loadString(assetPath);
     final identity = _map(layout?.manifest['invoice_identity']);
@@ -169,7 +173,7 @@ abstract final class OfflineArabicReceipt {
     html = html.replaceAll('فاتورة ضريبية مبسطة', 'فاتورة مؤقتة');
     html = html.replaceAll('SIMPLIFIED TAX INVOICE', 'PROVISIONAL RECEIPT');
     final qrSvg = Barcode.qrCode().toSvg(
-      provisionalReceiptQrData(sale, businessName),
+      phaseOneQr ?? provisionalReceiptQrData(sale, businessName),
       width: 160,
       height: 160,
       drawText: false,
@@ -200,6 +204,7 @@ abstract final class OfflineArabicReceipt {
     required String vatNumber,
     required String cashierName,
     OfflineInvoiceLayoutBundle? layout,
+    String? phaseOneQr,
   }) async {
     final identity = _map(layout?.manifest['invoice_identity']);
     final location = _map(layout?.manifest['location']);
@@ -467,7 +472,7 @@ abstract final class OfflineArabicReceipt {
           pw.Center(
             child: pw.BarcodeWidget(
               barcode: pw.Barcode.qrCode(),
-              data: provisionalReceiptQrData(sale, businessName),
+              data: phaseOneQr ?? provisionalReceiptQrData(sale, businessName),
               width: 78,
               height: 78,
             ),
