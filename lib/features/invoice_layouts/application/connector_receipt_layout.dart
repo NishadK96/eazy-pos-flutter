@@ -14,14 +14,17 @@ typedef _Json = Map<String, dynamic>;
 class ConnectorReceiptLayout {
   ConnectorReceiptLayout(this._receipt)
     : _spec = _object(_receipt['local_render']),
-      _phaseOneQr = null;
+      _phaseOneQr = null,
+      _useSimplifiedHeading = false;
 
   ConnectorReceiptLayout.provisional(
     Map<String, dynamic> spec, {
     String? phaseOneQr,
+    bool useSimplifiedHeading = false,
   }) : _receipt = const {},
        _spec = spec,
-       _phaseOneQr = phaseOneQr;
+       _phaseOneQr = phaseOneQr,
+      _useSimplifiedHeading = useSimplifiedHeading;
 
   static const designs = {
     'arabic-simple-80mm': 80,
@@ -54,6 +57,7 @@ class ConnectorReceiptLayout {
   static final _arabic = RegExp(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]+');
 
   final String? _phaseOneQr;
+  final bool _useSimplifiedHeading;
   final _Json _receipt;
   final _Json _spec;
   String? get design => _spec['source_design'] as String?;
@@ -532,6 +536,18 @@ class ConnectorReceiptLayout {
       final latin = _family('latin', bold);
       final preferred = money ? _money['font'] : node['font'];
       void addText(String text, {bool numeric = false}) {
+        if (_useSimplifiedHeading && !numeric) {
+          text = text
+              .replaceAll(
+                RegExp(r'provisional\s*[-–—]?\s*pending\s+synchroni[sz]ation',
+                    caseSensitive: false),
+                'Simplified Tax invoice',
+              )
+              .replaceAll(
+                RegExp(r'(مستند مبدئي|فاتورة مؤقتة)\s*[-–—]?\s*بانتظار المزامنة'),
+                'فاتورة ضريبة مبسطة',
+              );
+        }
         final arabicRuns = !numeric && preferred != 'latin';
         var offset = 0;
         void addRun(String run, String family) {

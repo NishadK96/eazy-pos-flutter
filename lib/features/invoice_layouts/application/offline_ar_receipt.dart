@@ -170,8 +170,15 @@ abstract final class OfflineArabicReceipt {
     if (sale.customer.taxNumber?.trim().isNotEmpty != true) {
       html = _removeFact(html, 'رقم ضريبة العميل');
     }
-    html = html.replaceAll('فاتورة ضريبية مبسطة', 'فاتورة مؤقتة');
-    html = html.replaceAll('SIMPLIFIED TAX INVOICE', 'PROVISIONAL RECEIPT');
+    final simplified = sale.status == 'final' && !sale.customer.isBusiness;
+    html = html.replaceAll(
+      'فاتورة ضريبية مبسطة',
+      simplified ? 'فاتورة ضريبة مبسطة' : 'فاتورة مؤقتة',
+    );
+    html = html.replaceAll(
+      'SIMPLIFIED TAX INVOICE',
+      simplified ? 'Simplified Tax invoice' : 'PROVISIONAL RECEIPT',
+    );
     final qrSvg = Barcode.qrCode().toSvg(
       phaseOneQr ?? provisionalReceiptQrData(sale, businessName),
       width: 160,
@@ -184,8 +191,8 @@ abstract final class OfflineArabicReceipt {
       '<!-- Optional QR code: <section class="ar-section avoid-page-break ar-center"><img class="ar-qr" src="qr-code.png" alt="QR Code"></section> -->',
       '<section class="ar-section avoid-page-break ar-center">'
           '<img class="ar-qr" src="$qrUri" alt="Offline provisional QR">'
-          '<div class="ar-xs ar-strong">فاتورة مؤقتة - بانتظار المزامنة</div>'
-          '<div class="ar-xs">PROVISIONAL - PENDING SYNCHRONIZATION</div>'
+          '<div class="ar-xs ar-strong">${simplified ? 'فاتورة ضريبة مبسطة' : 'فاتورة مؤقتة - بانتظار المزامنة'}</div>'
+          '<div class="ar-xs">${simplified ? 'Simplified Tax invoice' : 'PROVISIONAL - PENDING SYNCHRONIZATION'}</div>'
           '</section>',
     );
     final logo = layout?.assets['logo'];
@@ -479,7 +486,9 @@ abstract final class OfflineArabicReceipt {
           ),
           pw.Center(
             child: text(
-              'فاتورة مؤقتة - بانتظار المزامنة',
+              sale.status == 'final' && !sale.customer.isBusiness
+                  ? 'فاتورة ضريبة مبسطة'
+                  : 'فاتورة مؤقتة - بانتظار المزامنة',
               size: 7,
               bold: true,
               align: pw.TextAlign.center,
@@ -487,7 +496,9 @@ abstract final class OfflineArabicReceipt {
           ),
           pw.Center(
             child: text(
-              'PROVISIONAL - PENDING SYNCHRONIZATION',
+              sale.status == 'final' && !sale.customer.isBusiness
+                  ? 'Simplified Tax invoice'
+                  : 'PROVISIONAL - PENDING SYNCHRONIZATION',
               size: 6,
               bold: true,
               align: pw.TextAlign.center,

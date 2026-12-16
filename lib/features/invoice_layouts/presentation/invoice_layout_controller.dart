@@ -9,6 +9,8 @@ import '../../../apis/api.dart';
 import '../../../core/network/api_provider.dart';
 import '../../../shared/models/entities.dart';
 import '../../auth/auth_controller.dart';
+import '../../kitchen/application/checkout_timing_stub.dart'
+    if (dart.library.io) '../../kitchen/application/checkout_timing_io.dart';
 import '../../printers/application/printer_document_service.dart';
 import '../../printers/application/android_bluetooth_printer.dart';
 import '../../printers/domain/printer_settings.dart';
@@ -101,11 +103,11 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
   }
 
   Future<int> downloadOfflinePosLayouts(String locationId) async {
-    final auth = ref.read(authControllerProvider.notifier);
-    if (ref.read(authControllerProvider).asData?.value == 'offline-local-session') {
-      await auth.refreshAccessToken();
-    }
     await _prepareOfflineQrIdentity(locationId);
+    if (ref.read(authControllerProvider).asData?.value ==
+        'offline-local-session') {
+      await ref.read(authControllerProvider.notifier).refreshAccessToken();
+    }
     final catalog = await _authorized(
       (token) => ref
           .read(apiProvider)
@@ -130,32 +132,97 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
   String _offlineQrKey(String locationId) => 'offline_phase_one_qr.$locationId';
 
   Future<void> _prepareOfflineQrIdentity(String locationId) async {
-    final preferences = await SharedPreferences.getInstance();
-    final key = _offlineQrKey(locationId);
-    await preferences.remove(key);
+    void log(String outcome) {
+      if (checkoutTimingEnabled) {
+        writeCheckoutTiming(
+          '${DateTime.now().toUtc().toIso8601String()} | '
+          'offline_qr_prepare location=$locationId | $outcome',
+        );
+      }
+    }
+
+    String errorKind(Object error) {
+      final code = error is ApiException ? error.statusCode : null;
+      return code == null ? error.runtimeType.toString() : 'http_$code';
+    }
+
+    (String, String)? identityOf(BusinessProfile? business) {
+      if (business == null) return null;
+      final seller = [
+        business.nameAr,
+        business.name,
+        business.nameEn,
+      ].map((name) => name.trim()).firstWhere(
+        (name) => name.isNotEmpty,
+        orElse: () => '',
+      );
+      final vat = business.taxNumber.trim();
+      if (seller.isEmpty || !RegExp(r'^3[0-9]{13}3$').hasMatch(vat)) {
+        return null;
+      }
+      return (seller, vat);
+    }
+
+    var stage = 'cache_open';
     try {
+      final preferences = await SharedPreferences.getInstance();
+      final key = _offlineQrKey(locationId);
+      stage = 'cache_clear';
+      if (!await preferences.remove(key)) {
+        log('result=failed reason=cache_clear_failed');
+        return;
+      }
+      stage = 'authentication';
+      if (ref.read(authControllerProvider).asData?.value ==
+          'offline-local-session') {
+        await ref.read(authControllerProvider.notifier).refreshAccessToken();
+      }
+      stage = 'zatca_status';
       final status = await _authorized(
         (token) => ref.read(apiProvider).zatcaStatus(token),
       );
       if (status.locations.any(
         (location) => location.id == locationId && location.configured,
-      )) return;
+      )) {
+        log('result=skipped reason=phase2_location');
+        return;
+      }
       if (status.installed &&
           status.subscriptionEnabled &&
           !status.locations.any((location) => location.id == locationId)) {
+        log('result=skipped reason=location_absent_from_zatca_status');
         return;
       }
-      final business = await _authorized(
-        (token) => ref.read(apiProvider).businessDetails(token),
-      );
-      final seller = business.nameAr.trim().isNotEmpty
-          ? business.nameAr.trim()
-          : business.name.trim().isNotEmpty
-          ? business.name.trim()
-          : business.nameEn.trim();
-      await preferences.setStringList(key, [seller, business.taxNumber.trim()]);
-    } catch (_) {
-      // Preparation can still cache layouts when ERP cannot confirm fiscal mode.
+
+      var source = 'erp_business_details';
+      (String, String)? identity;
+      try {
+        final business = await _authorized(
+          (token) => ref.read(apiProvider).businessDetails(token),
+        );
+        identity = identityOf(business);
+        if (identity == null) {
+          log('result=lookup_incomplete reason=seller_name_or_vat_invalid');
+        }
+      } catch (error) {
+        log('result=lookup_failed reason=business_details_${errorKind(error)}');
+      }
+      if (identity == null) {
+        identity = identityOf(ref.read(appStoreProvider).business);
+        source = 'current_erp_business_profile';
+      }
+      if (identity == null) {
+        log('result=failed reason=no_valid_seller_name_and_vat');
+        return;
+      }
+      stage = 'cache_write';
+      if (!await preferences.setStringList(key, [identity.$1, identity.$2])) {
+        log('result=failed reason=cache_write_failed');
+        return;
+      }
+      log('result=cached source=$source');
+    } catch (error) {
+      log('result=failed reason=${stage}_${errorKind(error)}');
     }
   }
 
@@ -916,7 +983,8 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         return null;
     }
     try {
-      return await ConnectorReceiptLayout.provisional({...spec, 'values': values}, phaseOneQr: phaseOneQr)
+      return await ConnectorReceiptLayout.provisional({...spec, 'values': values}, phaseOneQr: phaseOneQr,
+        useSimplifiedHeading: sale.status == 'final' && !sale.customer.isBusiness,)
           .pdf((asset) async {
             final bytes = bundle.assets[asset['id']];
             if (bytes == null || bytes.length != asset['size_bytes']) return null;

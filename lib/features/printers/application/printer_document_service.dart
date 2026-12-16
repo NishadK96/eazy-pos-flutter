@@ -1122,7 +1122,9 @@ class PrinterDocumentService {
           ),
           pw.SizedBox(height: 8),
           PdfFonts.text(
-            _map(provisional['watermark'])[arabic ? 'ar' : 'en']?.toString() ??
+            sale.status == 'final' && !sale.customer.isBusiness
+                ? 'Simplified Tax invoice\nفاتورة ضريبة مبسطة'
+                : _map(provisional['watermark'])[arabic ? 'ar' : 'en']?.toString() ??
                 (arabic
                     ? 'فاتورة مؤقتة - بانتظار المزامنة'
                     : 'PROVISIONAL - PENDING SYNCHRONIZATION'),
