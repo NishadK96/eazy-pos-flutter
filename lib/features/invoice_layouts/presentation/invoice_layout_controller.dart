@@ -159,21 +159,37 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     }
   }
 
-  Future<String?> _offlinePhaseOneQr(Sale sale, String locationId) async {
+  Future<String?> _offlinePhaseOneQr(Sale sale, String locationId, {
+    void Function(String)? onReceiptTiming,
+  }) async {
     final status = ref.read(zatcaControllerProvider).asData?.value;
     if (status?.locations.any(
           (location) => location.id == locationId && location.configured,
         ) == true) {
+      onReceiptTiming?.call('phase1_qr_reason=phase2_location');
       return null;
     }
     final preferences = await SharedPreferences.getInstance();
     final identity = preferences.getStringList(_offlineQrKey(locationId));
-    if (identity == null || identity.length != 2) return null;
-    final currentVat = ref.read(appStoreProvider).business?.taxNumber.trim();
-    if (currentVat?.isNotEmpty == true && currentVat != identity[1]) {
+    if (identity == null || identity.length != 2) {
+      onReceiptTiming?.call('phase1_qr_reason=seller_identity_not_prepared');
       return null;
     }
-    return phaseOneReceiptQrData(sale, identity[0], identity[1]);
+    final currentVat = ref.read(appStoreProvider).business?.taxNumber.trim();
+    if (currentVat?.isNotEmpty == true && currentVat != identity[1]) {
+      onReceiptTiming?.call('phase1_qr_reason=seller_vat_mismatch');
+      return null;
+    }
+    final qr = phaseOneReceiptQrData(sale, identity[0], identity[1]);
+    if (qr == null) {
+      final reason = sale.customer.isBusiness
+          ? 'business_customer'
+          : sale.status != 'final'
+          ? 'sale_not_final'
+          : 'invalid_seller_identity_or_sale_totals';
+      onReceiptTiming?.call('phase1_qr_reason=$reason');
+    }
+    return qr;
   }
 
   Future<List<ErpInvoiceDesign>> designs() => _authorized(
@@ -687,7 +703,11 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             ? preferred : null) ??
         await repository.load(locationId, documentType) ??
         OfflineTemplateCatalog.bundle(locationId, documentType);
-    final phaseOneQr = await _offlinePhaseOneQr(sale, locationId);
+    final phaseOneQr = await _offlinePhaseOneQr(
+      sale,
+      locationId,
+      onReceiptTiming: onReceiptTiming,
+    );
     final provisional = await _renderProvisional(
       sale, offlineLayout, arabic: arabic, phaseOneQr: phaseOneQr,
     );
