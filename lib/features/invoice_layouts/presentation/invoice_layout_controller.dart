@@ -105,6 +105,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     if (ref.read(authControllerProvider).asData?.value == 'offline-local-session') {
       await auth.refreshAccessToken();
     }
+    await _prepareOfflineQrIdentity(locationId);
     final catalog = await _authorized(
       (token) => ref
           .read(apiProvider)
@@ -114,7 +115,6 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             documentType: 'pos',
           ),
     );
-    await _prepareOfflineQrIdentity(locationId);
     await _cacheOfflineLayouts(catalog);
     final provider = offlineProvisionalLayoutsProvider(locationId);
     ref.invalidate(provider);
@@ -137,7 +137,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       final status = await _authorized(
         (token) => ref.read(apiProvider).zatcaStatus(token),
       );
-      if (status.locations.any((location) => location.configured)) return;
+      if (status.locations.any(
+        (location) => location.id == locationId && location.configured,
+      )) return;
       if (status.installed &&
           status.subscriptionEnabled &&
           !status.locations.any((location) => location.id == locationId)) {
@@ -159,7 +161,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
 
   Future<String?> _offlinePhaseOneQr(Sale sale, String locationId) async {
     final status = ref.read(zatcaControllerProvider).asData?.value;
-    if (status?.locations.any((location) => location.configured) == true) {
+    if (status?.locations.any(
+          (location) => location.id == locationId && location.configured,
+        ) == true) {
       return null;
     }
     final preferences = await SharedPreferences.getInstance();
@@ -689,7 +693,8 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     );
     final layoutId = (offlineLayout.manifest['layout'] as Map?)?['id'];
     onReceiptTiming?.call(
-      'offline layout=${layoutId ?? 'default'} renderer=${provisional != null ? 'structured' : offlineLayout.rendererProfile}',
+      'offline layout=${layoutId ?? 'default'} renderer=${provisional != null ? 'structured' : offlineLayout.rendererProfile} '
+      'phase1_qr=${phaseOneQr != null ? 'included' : 'unavailable'}',
     );
     if (provisional != null) {
       final spec = offlineLayout.manifest['provisional_render'] as Map;
