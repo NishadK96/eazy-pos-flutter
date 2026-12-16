@@ -24,7 +24,7 @@ class ConnectorReceiptLayout {
   }) : _receipt = const {},
        _spec = spec,
        _phaseOneQr = phaseOneQr,
-      _useSimplifiedHeading = useSimplifiedHeading;
+       _useSimplifiedHeading = useSimplifiedHeading;
 
   static const designs = {
     'arabic-simple-80mm': 80,
@@ -189,6 +189,7 @@ class ConnectorReceiptLayout {
                           child: pw.BarcodeWidget(
                             barcode: pw.Barcode.qrCode(),
                             data: _phaseOneQr,
+                            drawText: false,
                             width: 76,
                             height: 76,
                           ),
@@ -262,9 +263,9 @@ class ConnectorReceiptLayout {
     final padding = _finishSupProvisional && node['type'] == 'box'
         ? pw.EdgeInsets.fromLTRB(
             math.max(specifiedPadding.left, 1.5 * PdfPageFormat.mm),
-            specifiedPadding.top,
-            math.max(specifiedPadding.right, 1.5 * PdfPageFormat.mm),
-            specifiedPadding.bottom,
+            math.max(specifiedPadding.top, _pt(0.8)),
+            math.max(specifiedPadding.right, _pt(1.5)),
+            math.max(specifiedPadding.bottom, _pt(0.8)),
           )
         : specifiedPadding;
     final margin = _edges(node['margin_mm']);
@@ -324,7 +325,10 @@ class ConnectorReceiptLayout {
       case 'text':
         content = await _text(node, inner, scope);
       case 'separator':
-        final thickness = _pt(node['thickness_mm']);
+        final specifiedThickness = _pt(node['thickness_mm']);
+        final thickness = _finishSupProvisional
+            ? math.max(specifiedThickness, _pt(0.22))
+            : specifiedThickness;
         content = pw.SizedBox(
           width: inner,
           height: thickness,
@@ -387,7 +391,10 @@ class ConnectorReceiptLayout {
     content = pw.Padding(padding: padding, child: content);
     if (node['type'] == 'box') {
       final border = _object(node['border']);
-      final line = _pt(border['thickness_mm']);
+      final specifiedLine = _pt(border['thickness_mm']);
+      final line = _finishSupProvisional && specifiedLine > 0
+          ? math.max(specifiedLine, _pt(0.22))
+          : specifiedLine;
       final radius = _pt(border['radius_mm']);
       content = pw.Stack(
         children: [
@@ -506,7 +513,7 @@ class ConnectorReceiptLayout {
   Future<pw.Widget> _text(_Json node, double width, _Json scope) async {
     final requestedSize = _mm(node['size_pt'] ?? _typography['base_size_pt']);
     final pointSize = _finishSupProvisional
-        ? math.max(requestedSize, 8.75)
+        ? math.max(requestedSize, 9.25)
         : requestedSize;
     final spans = <InlineSpan>[];
     final placeholders = <PlaceholderDimensions>[];
@@ -516,6 +523,7 @@ class ConnectorReceiptLayout {
       radix: 16,
     );
 
+    var centerHeading = false;
     for (final token in _objects(node['content'])) {
       final money = token.containsKey('money');
       final value =
@@ -533,20 +541,32 @@ class ConnectorReceiptLayout {
         'arabic',
         bold || (_finishSupProvisional && requestedSize <= 9.5),
       );
-      final latin = _family('latin', bold);
+      final latin = _family(
+        'latin',
+        bold || (_finishSupProvisional && requestedSize <= 8.5),
+      );
       final preferred = money ? _money['font'] : node['font'];
       void addText(String text, {bool numeric = false}) {
         if (_useSimplifiedHeading && !numeric) {
           text = text
               .replaceAll(
-                RegExp(r'provisional\s*[-–—]?\s*pending\s+synchroni[sz]ation',
-                    caseSensitive: false),
+                RegExp(
+                  r'provisional\s*[-–—]?\s*pending\s+synchroni[sz]ation',
+                  caseSensitive: false,
+                ),
                 'Simplified Tax invoice',
               )
               .replaceAll(
-                RegExp(r'(مستند مبدئي|فاتورة مؤقتة)\s*[-–—]?\s*بانتظار المزامنة'),
+                RegExp(
+                  r'(مستند مبدئي|فاتورة مؤقتة)\s*[-–—]?\s*بانتظار المزامنة',
+                ),
                 'فاتورة ضريبة مبسطة',
               );
+        }
+        if (_finishSupProvisional &&
+            (text.trim().toLowerCase() == 'simplified tax invoice' ||
+                text.trim() == 'فاتورة ضريبة مبسطة')) {
+          centerHeading = true;
         }
         final arabicRuns = !numeric && preferred != 'latin';
         var offset = 0;
@@ -616,11 +636,20 @@ class ConnectorReceiptLayout {
         }
         addText('\u2069');
       } else {
-        final direction = token['direction'];
+        final rawText = value.toString();
+        final numeric =
+            token['role'] == 'numeric' ||
+            (_finishSupProvisional &&
+                RegExp(r'^-?[0-9][0-9,.]*$').hasMatch(rawText));
+        final direction =
+            token['direction'] ??
+            (_finishSupProvisional && (numeric || rawText.startsWith('OFF-'))
+                ? 'ltr'
+                : null);
         final text = direction == null
-            ? value.toString()
-            : '${direction == 'rtl' ? '\u2067' : '\u2066'}$value\u2069';
-        addText(text, numeric: token['role'] == 'numeric');
+            ? rawText
+            : '${direction == 'rtl' ? '\u2067' : '\u2066'}$rawText\u2069';
+        addText(text, numeric: numeric);
       }
     }
     if (spans.isEmpty) return pw.SizedBox();
@@ -636,11 +665,16 @@ class ConnectorReceiptLayout {
       textDirection: node['direction'] == 'rtl'
           ? TextDirection.rtl
           : TextDirection.ltr,
-      textAlign: switch (node['align']) {
-        'center' => TextAlign.center,
-        'right' => TextAlign.right,
-        _ => TextAlign.left,
-      },
+      textAlign: centerHeading
+          ? TextAlign.center
+          : switch (node['align']) {
+              'center' => TextAlign.center,
+              'right' => TextAlign.right,
+              'left' => TextAlign.left,
+              _ when _finishSupProvisional && node['direction'] == 'rtl' =>
+                TextAlign.right,
+              _ => TextAlign.left,
+            },
     )..setPlaceholderDimensions(placeholders);
     try {
       painter.layout(minWidth: width, maxWidth: width);

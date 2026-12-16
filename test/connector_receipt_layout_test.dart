@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:eazy_pos/features/invoice_layouts/application/connector_receipt_layout.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -132,6 +134,18 @@ Map<String, dynamic> receipt(int width) {
   };
 }
 
+Future<Uint8List> loadReceiptAsset(Map<String, dynamic> asset) async {
+  final file = switch (asset['id']) {
+    'currency' => 'assets/branding/eazy_pos_icon.png',
+    'arabic' => 'assets/fonts/NotoKufiArabic-Regular.ttf',
+    'arabicBold' => 'assets/fonts/NotoKufiArabic-Bold.ttf',
+    'latin' => 'assets/fonts/NotoSans-Regular.ttf',
+    _ => 'assets/fonts/NotoSans-Bold.ttf',
+  };
+  final font = await rootBundle.load(file);
+  return font.buffer.asUint8List(font.offsetInBytes, font.lengthInBytes);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -141,20 +155,33 @@ void main() {
       expect(layout.supports('46', 'thermal_${width}mm'), isTrue);
       expect(layout.supports('50', 'thermal_${width}mm'), isFalse);
       expect(layout.supports('46', 'a4'), isFalse);
-      final pdf = await layout.pdf((asset) async {
-        final file = switch (asset['id']) {
-          'currency' => 'assets/branding/eazy_pos_icon.png',
-          'arabic' => 'assets/fonts/NotoKufiArabic-Regular.ttf',
-          'arabicBold' => 'assets/fonts/NotoKufiArabic-Bold.ttf',
-          'latin' => 'assets/fonts/NotoSans-Regular.ttf',
-          _ => 'assets/fonts/NotoSans-Bold.ttf',
-        };
-        final font = await rootBundle.load(file);
-        return font.buffer.asUint8List(font.offsetInBytes, font.lengthInBytes);
-      });
+      final pdf = await layout.pdf(loadReceiptAsset);
       expect(String.fromCharCodes(pdf.take(5)), '%PDF-');
     });
   }
+
+  test('renders offline SUP 80 mm with bilingual heading and QR', () async {
+    final spec = receipt(80)['local_render'] as Map<String, dynamic>;
+    spec['contract'] = 'connector-provisional-layout';
+    final layout = spec['layout'] as Map<String, dynamic>;
+    final rows = layout['children'] as List;
+    layout['children'] = [
+      {
+        'type': 'text',
+        'content': [
+          {'literal': 'PROVISIONAL - PENDING SYNCHRONIZATION'},
+        ],
+      },
+      rows.first,
+      {'type': 'separator', 'style': 'solid', 'thickness_mm': 0.1},
+    ];
+    final pdf = await ConnectorReceiptLayout.provisional(
+      spec,
+      phaseOneQr: 'c2FuaXRpemVkLWZpc2NhbC1wYXlsb2Fk',
+      useSimplifiedHeading: true,
+    ).pdf(loadReceiptAsset);
+    expect(String.fromCharCodes(pdf.take(5)), '%PDF-');
+  });
 
   test('pending receipts and absent required assets cannot render', () async {
     expect(
