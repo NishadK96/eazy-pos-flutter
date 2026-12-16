@@ -179,6 +179,7 @@ void main() {
       spec,
       phaseOneQr: 'c2FuaXRpemVkLWZpc2NhbC1wYXlsb2Fk',
       useSimplifiedHeading: true,
+      offlineLogo: await loadReceiptAsset({'id': 'currency'}),
     ).pdf(loadReceiptAsset);
     expect(String.fromCharCodes(pdf.take(5)), '%PDF-');
   });

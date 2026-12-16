@@ -984,6 +984,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     }
     try {
       return await ConnectorReceiptLayout.provisional({...spec, 'values': values}, phaseOneQr: phaseOneQr,
+        offlineLogo: bundle.assets['logo'],
         useSimplifiedHeading: sale.status == 'final' && !sale.customer.isBusiness,)
           .pdf((asset) async {
             final bytes = bundle.assets[asset['id']];

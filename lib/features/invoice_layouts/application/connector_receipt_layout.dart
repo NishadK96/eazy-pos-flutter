@@ -15,16 +15,19 @@ class ConnectorReceiptLayout {
   ConnectorReceiptLayout(this._receipt)
     : _spec = _object(_receipt['local_render']),
       _phaseOneQr = null,
-      _useSimplifiedHeading = false;
+      _useSimplifiedHeading = false,
+      _offlineLogo = null;
 
   ConnectorReceiptLayout.provisional(
     Map<String, dynamic> spec, {
     String? phaseOneQr,
     bool useSimplifiedHeading = false,
+    Uint8List? offlineLogo,
   }) : _receipt = const {},
        _spec = spec,
        _phaseOneQr = phaseOneQr,
-       _useSimplifiedHeading = useSimplifiedHeading;
+       _useSimplifiedHeading = useSimplifiedHeading,
+       _offlineLogo = offlineLogo;
 
   static const designs = {
     'arabic-simple-80mm': 80,
@@ -58,6 +61,7 @@ class ConnectorReceiptLayout {
 
   final String? _phaseOneQr;
   final bool _useSimplifiedHeading;
+  final Uint8List? _offlineLogo;
   final _Json _receipt;
   final _Json _spec;
   String? get design => _spec['source_design'] as String?;
@@ -168,6 +172,7 @@ class ConnectorReceiptLayout {
         printable,
         _object(_spec['values']),
       );
+      final logo = _finishSupProvisional ? _missingHeaderLogo() : null;
       final document = pw.Document();
       document.addPage(
         pw.Page(
@@ -177,23 +182,29 @@ class ConnectorReceiptLayout {
             alignment: pw.Alignment.topCenter,
             child: pw.SizedBox(
               width: printable,
-              child: _phaseOneQr == null
+              child: _phaseOneQr == null && logo == null
                   ? widget
                   : pw.Column(
                       mainAxisSize: pw.MainAxisSize.min,
                       children: [
+                        if (logo != null) ...[
+                          pw.Image(logo, width: _pt(19), height: _pt(16)),
+                          pw.SizedBox(height: _pt(1.5)),
+                        ],
                         widget,
-                        pw.SizedBox(height: 8),
-                        pw.Padding(
-                          padding: const pw.EdgeInsets.all(8),
-                          child: pw.BarcodeWidget(
-                            barcode: pw.Barcode.qrCode(),
-                            data: _phaseOneQr,
-                            drawText: false,
-                            width: 76,
-                            height: 76,
+                        if (_phaseOneQr != null) ...[
+                          pw.SizedBox(height: 8),
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.all(8),
+                            child: pw.BarcodeWidget(
+                              barcode: pw.Barcode.qrCode(),
+                              data: _phaseOneQr,
+                              drawText: false,
+                              width: 76,
+                              height: 76,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
             ),
@@ -206,6 +217,29 @@ class ConnectorReceiptLayout {
         image.dispose();
       }
       _inlineImages.clear();
+    }
+  }
+
+  pw.MemoryImage? _missingHeaderLogo() {
+    bool hasLogo(Object? value) {
+      if (value is List) return value.any(hasLogo);
+      if (value is! Map) return false;
+      final asset = value['asset_id'];
+      if (value['type'] == 'image' &&
+          asset is String &&
+          asset.toLowerCase().contains('logo') &&
+          _pdfImages.containsKey(asset)) {
+        return true;
+      }
+      return value.values.any(hasLogo);
+    }
+
+    final bytes = _offlineLogo;
+    if (bytes == null || hasLogo(_spec['layout'])) return null;
+    try {
+      return pw.MemoryImage(bytes);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -523,8 +557,29 @@ class ConnectorReceiptLayout {
       radix: 16,
     );
 
-    var centerHeading = false;
-    for (final token in _objects(node['content'])) {
+    final tokens = _objects(node['content']).toList(growable: false);
+    final centerHeader =
+        _finishSupProvisional &&
+        tokens.any((token) {
+          final path = token['value']?.toString() ?? '';
+          final literal = token['literal']?.toString() ?? '';
+          return path.startsWith('seller.') ||
+              path.startsWith('business.') ||
+              path.startsWith('merchant.') ||
+              const {
+                'meta.invoice_no',
+                'meta.date',
+                'meta.cashier',
+              }.contains(path) ||
+              const [
+                'السجل التجاري',
+                'رقم الضريبة',
+                'الهاتف',
+                'الكاشير',
+              ].any(literal.contains);
+        });
+    var centerHeading = centerHeader;
+    for (final token in tokens) {
       final money = token.containsKey('money');
       final value =
           token['literal'] ??
@@ -534,8 +589,12 @@ class ConnectorReceiptLayout {
         throw const FormatException('Invalid receipt text value.');
       }
       final bold =
+          centerHeader ||
+          (_finishSupProvisional &&
+              (token['value']?.toString().endsWith('.name') == true ||
+                  money)) ||
           (money ? _money['weight'] ?? node['weight'] : node['weight']) ==
-          'bold';
+              'bold';
       // The regular Arabic face loses fine strokes at small thermal sizes.
       final arabic = _family(
         'arabic',
