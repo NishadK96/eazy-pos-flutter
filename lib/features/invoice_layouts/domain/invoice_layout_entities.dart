@@ -94,7 +94,14 @@ class ErpInvoiceLayoutCatalog {
 }
 
 class ErpInvoicePdf {
-  const ErpInvoicePdf({required this.bytes, required this.fileName, this.paperWidthMm});
+  const ErpInvoicePdf({
+    required this.bytes,
+    required this.fileName,
+    this.paperWidthMm,
+    this.useWindowsDriver = false,
+  });
+
+  final bool useWindowsDriver;
 
   final Uint8List bytes;
   final String fileName;

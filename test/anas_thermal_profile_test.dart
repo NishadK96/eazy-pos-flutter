@@ -1,0 +1,102 @@
+import 'dart:math' as math;
+import 'package:eazy_pos/features/invoice_layouts/application/receipt_logo_dither.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+
+void main() {
+  test('Anas profile requires the business, layout, design and width', () {
+    Map<String, dynamic> manifest(
+      Object id, {
+      int layout = 102,
+      int width = 80,
+      String design = 'arabic-simple-80mm@1',
+    }) => {
+      'business': {'id': id},
+      'layout': {'id': layout},
+      'provisional_render': {
+        'design_version': design,
+        'paper': {'paper_width_mm': width},
+      },
+    };
+    bool matchesProfile(Map<String, dynamic> data) =>
+        usesAnasThermalProfile(data, currentBusinessId: '70');
+    for (final id in ['3', '', null]) {
+      expect(usesAnasThermalProfile(manifest(70), currentBusinessId: id), isFalse);
+    }
+    expect(matchesProfile(manifest(70)), isTrue);
+    expect(matchesProfile(manifest('70')), isTrue);
+    expect(matchesProfile(manifest(3)), isFalse);
+    expect(matchesProfile(manifest(70, layout: 46)), isFalse);
+    expect(matchesProfile(manifest(70, width: 58)), isFalse);
+    expect(
+      matchesProfile(manifest(70, design: 'sup-bilingual-aren-80mm@1')),
+      isFalse,
+    );
+    expect(matchesProfile({}), isFalse);
+  });
+
+  test('screen preserves the occupied pairs of the successful print', () {
+    final src = img.Image(width: 508, height: 240);
+    for (final p in src) {
+      final v = (p.x * 7 + p.y * 13) % 256;
+      p.setRgb(v, v, v);
+    }
+    final logo = img.decodePng(ditherReceiptLogo(img.encodePng(src)))!;
+    final baseline = math.Random(70);
+    for (var y = 0; y < src.height; y++) {
+      for (var x = 0; x < src.width; x += 2) {
+        final a = 1 - src.getPixel(x, y).luminanceNormalized;
+        final b = 1 - src.getPixel(x + 1, y).luminanceNormalized;
+        final occupied =
+            baseline.nextDouble() < (math.max(a, b) * 1.65 - 0.04).clamp(0, 1);
+        baseline.nextDouble();
+        final sum = logo.getPixel(x, y).r + logo.getPixel(x + 1, y).r;
+        if (sum != (occupied ? 255 : 510)) fail('Ink changed at ($x, $y)');
+      }
+    }
+  });
+
+  test('narrow dark strokes stay locally screened', () {
+    final src = img.Image(width: 508, height: 240)
+      ..clear(img.ColorRgb8(255, 255, 255));
+    img.fillRect(
+      src,
+      x1: 20,
+      y1: 10,
+      x2: 60,
+      y2: 210,
+      color: img.ColorRgb8(0, 0, 0),
+    );
+    final logo = img.decodePng(ditherReceiptLogo(img.encodePng(src)))!;
+    for (var x = 20; x < 60; x += 2) {
+      expect(logo.getPixel(x, 100).r + logo.getPixel(x + 1, 100).r, 255);
+    }
+  });
+
+  test(
+    'black logo keeps aspect and ink limit, transparent paper stays white',
+    () {
+      final src = img.Image(width: 508, height: 240, numChannels: 4);
+      img.fillRect(
+        src,
+        x1: 0,
+        y1: 0,
+        x2: 507,
+        y2: 119,
+        color: img.ColorRgba8(0, 0, 0, 255),
+      );
+      final png = img.encodePng(src);
+      final bytes = ditherReceiptLogo(png);
+      expect(ditherReceiptLogo(png), bytes);
+      final result = img.decodePng(bytes)!;
+      expect([result.width, result.height], [508, 240]);
+      for (int y = 0; y < 240; y++) {
+        var ink = 0;
+        for (int x = 0; x < 508; x++) {
+          if (result.getPixel(x, y).r == 0) ink++;
+        }
+        expect(ink, y < 120 ? 254 : 0);
+      }
+    },
+  );
+}

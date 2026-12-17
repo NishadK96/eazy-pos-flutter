@@ -48,6 +48,7 @@ class PrinterDocumentService {
     Iterable<Printer>? printers,
     PdfPageFormat format = PdfPageFormat.a4,
     bool fitThermalPrintableWidth = false,
+    bool useWindowsDriver = false,
     void Function(String)? onTiming,
   }) async {
     final destinations = <String, Printer>{
@@ -58,7 +59,9 @@ class PrinterDocumentService {
         printer.url: printer,
     }.values.toList(growable: false);
     if (destinations.isNotEmpty) {
+      final driverPdf = useWindowsDriver && WindowsRawThermalPrinter.supported;
       final useWindowsRawThermal =
+          !driverPdf &&
           fitThermalPrintableWidth &&
           _isThermal(format) &&
           WindowsRawThermalPrinter.supported;
@@ -66,7 +69,8 @@ class PrinterDocumentService {
       // printer's native 203 DPI. Building the legacy fitted PDF first would
       // rasterize the same receipt twice and delay printing after checkout.
       final thermalDocument =
-          fitThermalPrintableWidth &&
+          !driverPdf &&
+              fitThermalPrintableWidth &&
               _isThermal(format) &&
               !useWindowsRawThermal &&
               !destinations.every((printer) =>
@@ -79,6 +83,9 @@ class PrinterDocumentService {
       final results = await Future.wait(
         destinations.map((destination) async {
           try {
+            if (driverPdf && !AndroidBluetoothPrinter.handles(destination)) {
+              onTiming?.call('Windows driver original PDF printer=${destination.name}');
+            }
             final printed = AndroidBluetoothPrinter.handles(destination)
                 ? await AndroidBluetoothPrinter.printPdf(
                     destination,

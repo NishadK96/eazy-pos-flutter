@@ -17,11 +17,13 @@ import '../../printers/domain/printer_settings.dart';
 import '../../store/app_store.dart';
 import '../../zatca/presentation/zatca_controller.dart';
 import '../../offline_pos/domain/provisional_receipt_qr.dart';
+import '../../offline_pos/presentation/offline_pos_controller.dart';
 import '../domain/invoice_layout_entities.dart';
 import '../data/offline_invoice_layout_repository.dart';
 import '../application/offline_ar_receipt.dart';
 import '../application/issued_arabic_receipt.dart';
 import '../application/connector_receipt_layout.dart';
+import '../application/receipt_logo_dither.dart';
 import '../application/offline_template_catalog.dart';
 
 final offlineInvoiceLayoutRepositoryProvider = Provider(
@@ -689,6 +691,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       printers: printers,
       format: format,
       fitThermalPrintableWidth: true,
+      useWindowsDriver: file.useWindowsDriver,
       onTiming: onReceiptTiming,
     );
   }
@@ -775,10 +778,18 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       locationId,
       onReceiptTiming: onReceiptTiming,
     );
+    final anasWindows = !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.windows &&
+        usesAnasThermalProfile(
+          offlineLayout.manifest,
+          currentBusinessId: ref.read(offlinePosControllerProvider).value?.context?.businessId,
+        );
+    final layoutId = (offlineLayout.manifest['layout'] as Map?)?['id'];
     final provisional = await _renderProvisional(
       sale, offlineLayout, arabic: arabic, phaseOneQr: phaseOneQr,
+      anasWindows: anasWindows,
+      onTiming: onReceiptTiming,
     );
-    final layoutId = (offlineLayout.manifest['layout'] as Map?)?['id'];
     onReceiptTiming?.call(
       'offline layout=${layoutId ?? 'default'} renderer=${provisional != null ? 'structured' : offlineLayout.rendererProfile} '
       'phase1_qr=${phaseOneQr != null ? 'included' : 'unavailable'}',
@@ -788,6 +799,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       final width = (spec['paper'] as Map?)?['paper_width_mm'];
       return ErpInvoicePdf(
         bytes: provisional,
+        useWindowsDriver: anasWindows,
         fileName: 'Receipt ${sale.invoiceNo}.pdf',
         paperWidthMm: width is num ? width.toInt() : null,
       );
@@ -850,8 +862,12 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
   final _verifiedProvisionalHashes = Expando<String>();
 
   Future<Uint8List?> _renderProvisional(
-    Sale sale, OfflineInvoiceLayoutBundle bundle, {required bool arabic, String? phaseOneQr}
-  ) async {
+    Sale sale, OfflineInvoiceLayoutBundle bundle, {
+    required bool arabic,
+    String? phaseOneQr,
+    required bool anasWindows,
+    void Function(String)? onTiming,
+  }) async {
     final spec = bundle.manifest['provisional_render'];
     if (sale.serverId != null ||
         sale.invoiceNo.isEmpty ||
@@ -985,16 +1001,25 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         return null;
     }
     try {
-      return await ConnectorReceiptLayout.provisional({...spec, 'values': values}, phaseOneQr: phaseOneQr,
+      final renderer = ConnectorReceiptLayout.provisional(
+        {...spec, 'values': values},
+        phaseOneQr: phaseOneQr,
+        anasWindows: anasWindows,
         offlineLogo: bundle.assets['logo'],
-        useSimplifiedHeading: sale.status == 'final' && !sale.customer.isBusiness,)
-          .pdf((asset) async {
+        useSimplifiedHeading: sale.status == 'final' && !sale.customer.isBusiness,
+      )..onProductStyle = onTiming;
+      return await renderer.pdf((asset) async {
             final bytes = bundle.assets[asset['id']];
             if (bytes == null || bytes.length != asset['size_bytes']) return null;
             final hash = _verifiedProvisionalHashes[bytes] ??
                 sha256.convert(bytes).toString();
             if (hash != asset['sha256']) return null;
             _verifiedProvisionalHashes[bytes] = hash;
+            if (anasWindows && asset['id'] == 'logo') {
+              final printedLogo = await compute(ditherReceiptLogo, bytes);
+              onTiming?.call('Anas logo clustered 203dpi');
+              return printedLogo;
+            }
             return bytes;
           });
     } catch (_) {
