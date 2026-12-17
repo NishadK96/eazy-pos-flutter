@@ -20,6 +20,14 @@ void main() {
     syncStatus: SyncStatus.pending,
   );
 
+  test('compacts the printed bill reference without dropping digits', () {
+    const reference = 'OFF-K-1797526942082435';
+    final compact = compactOfflineBillReference(reference);
+    expect(compact.length, lessThan(reference.length));
+    expect(int.parse(compact.substring(6), radix: 36), 1797526942082435);
+    expect(compactOfflineBillReference('2026-0662'), '2026-0662');
+  });
+
   test('phase one QR uses UTF-8 byte lengths and the five invoice fields', () {
     const seller = 'مؤسسة الاختبار';
     final bytes = base64Decode(

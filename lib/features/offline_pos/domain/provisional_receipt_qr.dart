@@ -42,3 +42,14 @@ String? phaseOneReceiptQrData(Sale sale, String seller, String vatNumber) {
     ],
   ]);
 }
+
+/// Shortens the printed offline bill number without changing the saved reference.
+String compactOfflineBillReference(String reference) {
+  final match = RegExp(r'^(OFF-(?:K-)?)([0-9]+)$').firstMatch(reference);
+  if (match == null) return reference;
+  final sequence = int.tryParse(match.group(2)!);
+  if (sequence == null) return reference;
+  final compact =
+      '${match.group(1)}${sequence.toRadixString(36).toUpperCase()}';
+  return compact.length < reference.length ? compact : reference;
+}

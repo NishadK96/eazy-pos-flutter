@@ -65,9 +65,14 @@ class ConnectorReceiptLayout {
   final _Json _receipt;
   final _Json _spec;
   String? get design => _spec['source_design'] as String?;
-  bool get _finishSupProvisional =>
+  bool get _isSimpleOffline =>
       _spec['contract'] == 'connector-provisional-layout' &&
-      _spec['design_version'] == 'sup-bilingual-aren-80mm@1';
+      _spec['design_version'] == 'arabic-simple-80mm@1';
+
+  bool get _thermalOfflineFinish =>
+      _isSimpleOffline ||
+      (_spec['contract'] == 'connector-provisional-layout' &&
+          _spec['design_version'] == 'sup-bilingual-aren-80mm@1');
 
   late final _Json _typography = _object(_spec['typography']);
   late final _Json _money = _object(_spec['money']);
@@ -172,7 +177,7 @@ class ConnectorReceiptLayout {
         printable,
         _object(_spec['values']),
       );
-      final logo = _finishSupProvisional ? _missingHeaderLogo() : null;
+      final logo = _thermalOfflineFinish ? _missingHeaderLogo() : null;
       final document = pw.Document();
       document.addPage(
         pw.Page(
@@ -294,7 +299,7 @@ class ConnectorReceiptLayout {
     }
     final specifiedPadding = _edges(node['padding_mm']);
     // Keep the amounts and right-aligned labels clear of the printed border.
-    final padding = _finishSupProvisional && node['type'] == 'box'
+    final padding = _thermalOfflineFinish && node['type'] == 'box'
         ? pw.EdgeInsets.fromLTRB(
             math.max(specifiedPadding.left, 1.5 * PdfPageFormat.mm),
             math.max(specifiedPadding.top, _pt(0.8)),
@@ -360,7 +365,7 @@ class ConnectorReceiptLayout {
         content = await _text(node, inner, scope);
       case 'separator':
         final specifiedThickness = _pt(node['thickness_mm']);
-        final thickness = _finishSupProvisional
+        final thickness = _thermalOfflineFinish
             ? math.max(specifiedThickness, _pt(0.22))
             : specifiedThickness;
         content = pw.SizedBox(
@@ -387,7 +392,10 @@ class ConnectorReceiptLayout {
           ),
         );
       case 'spacer':
-        content = pw.SizedBox(height: _pt(node['height_mm']));
+        final height = _pt(node['height_mm']);
+        content = pw.SizedBox(
+          height: _isSimpleOffline ? math.min(height, _pt(3.2)) : height,
+        );
       case 'image':
         final image = _pdfImages[node['asset_id']];
         final maxWidth = node['max_width_mm'] == null
@@ -426,7 +434,7 @@ class ConnectorReceiptLayout {
     if (node['type'] == 'box') {
       final border = _object(node['border']);
       final specifiedLine = _pt(border['thickness_mm']);
-      final line = _finishSupProvisional && specifiedLine > 0
+      final line = _thermalOfflineFinish && specifiedLine > 0
           ? math.max(specifiedLine, _pt(0.22))
           : specifiedLine;
       final radius = _pt(border['radius_mm']);
@@ -546,8 +554,8 @@ class ConnectorReceiptLayout {
 
   Future<pw.Widget> _text(_Json node, double width, _Json scope) async {
     final requestedSize = _mm(node['size_pt'] ?? _typography['base_size_pt']);
-    final pointSize = _finishSupProvisional
-        ? math.max(requestedSize, 9.25)
+    final pointSize = _thermalOfflineFinish
+        ? math.max(requestedSize, _isSimpleOffline ? 8.75 : 9.25)
         : requestedSize;
     final spans = <InlineSpan>[];
     final placeholders = <PlaceholderDimensions>[];
@@ -559,7 +567,7 @@ class ConnectorReceiptLayout {
 
     final tokens = _objects(node['content']).toList(growable: false);
     final centerHeader =
-        _finishSupProvisional &&
+        _thermalOfflineFinish &&
         tokens.any((token) {
           final path = token['value']?.toString() ?? '';
           final literal = token['literal']?.toString() ?? '';
@@ -573,6 +581,8 @@ class ConnectorReceiptLayout {
               }.contains(path) ||
               const [
                 'السجل التجاري',
+                'الرقم الضريبي',
+                'المرجع المبدئي',
                 'رقم الضريبة',
                 'الهاتف',
                 'الكاشير',
@@ -590,7 +600,12 @@ class ConnectorReceiptLayout {
       }
       final bold =
           centerHeader ||
-          (_finishSupProvisional &&
+          (_isSimpleOffline &&
+              tokens.any((part) {
+                final path = (part['value'] ?? part['money'])?.toString() ?? '';
+                return path == 'totals.total' || path == 'payment.total';
+              })) ||
+          (_thermalOfflineFinish &&
               (token['value']?.toString().endsWith('.name') == true ||
                   money)) ||
           (money ? _money['weight'] ?? node['weight'] : node['weight']) ==
@@ -598,11 +613,11 @@ class ConnectorReceiptLayout {
       // The regular Arabic face loses fine strokes at small thermal sizes.
       final arabic = _family(
         'arabic',
-        bold || (_finishSupProvisional && requestedSize <= 9.5),
+        bold || (_thermalOfflineFinish && requestedSize <= 9.5),
       );
       final latin = _family(
         'latin',
-        bold || (_finishSupProvisional && requestedSize <= 8.5),
+        bold || (_thermalOfflineFinish && requestedSize <= 8.5),
       );
       final preferred = money ? _money['font'] : node['font'];
       void addText(String text, {bool numeric = false}) {
@@ -622,7 +637,7 @@ class ConnectorReceiptLayout {
                 'فاتورة ضريبة مبسطة',
               );
         }
-        if (_finishSupProvisional &&
+        if (_thermalOfflineFinish &&
             (text.trim().toLowerCase() == 'simplified tax invoice' ||
                 text.trim() == 'فاتورة ضريبة مبسطة')) {
           centerHeading = true;
@@ -639,10 +654,10 @@ class ConnectorReceiptLayout {
                 fontFamilyFallback: [family == latin ? arabic : latin],
                 // Each pinned font file is registered as its own family.
                 // Avoid synthetic bold on top of the actual bold face.
-                fontWeight: bold && !_finishSupProvisional
+                fontWeight: bold && !_thermalOfflineFinish
                     ? FontWeight.bold
                     : FontWeight.normal,
-                fontFeatures: _finishSupProvisional && numeric
+                fontFeatures: _thermalOfflineFinish && numeric
                     ? const [ui.FontFeature.tabularFigures()]
                     : null,
               ),
@@ -698,11 +713,11 @@ class ConnectorReceiptLayout {
         final rawText = value.toString();
         final numeric =
             token['role'] == 'numeric' ||
-            (_finishSupProvisional &&
+            (_thermalOfflineFinish &&
                 RegExp(r'^-?[0-9][0-9,.]*$').hasMatch(rawText));
         final direction =
             token['direction'] ??
-            (_finishSupProvisional && (numeric || rawText.startsWith('OFF-'))
+            (_thermalOfflineFinish && (numeric || rawText.startsWith('OFF-'))
                 ? 'ltr'
                 : null);
         final text = direction == null
@@ -716,7 +731,7 @@ class ConnectorReceiptLayout {
       text: TextSpan(
         children: spans,
         style: TextStyle(
-          color: Color(_finishSupProvisional ? 0xff000000 : 0xff000000 | color),
+          color: Color(_thermalOfflineFinish ? 0xff000000 : 0xff000000 | color),
           fontSize: pointSize,
           height: _mm(_typography['line_height']),
         ),
@@ -730,7 +745,7 @@ class ConnectorReceiptLayout {
               'center' => TextAlign.center,
               'right' => TextAlign.right,
               'left' => TextAlign.left,
-              _ when _finishSupProvisional && node['direction'] == 'rtl' =>
+              _ when _thermalOfflineFinish && node['direction'] == 'rtl' =>
                 TextAlign.right,
               _ => TextAlign.left,
             },

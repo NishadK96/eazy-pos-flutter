@@ -928,7 +928,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
           ...defaults,
           'meta': {
             ...defaults['meta'] as Map<String, dynamic>,
-            'invoice_no': sale.invoiceNo,
+            'invoice_no': arabicSimple
+                ? compactOfflineBillReference(sale.invoiceNo)
+                : sale.invoiceNo,
             'date': date,
             'cashier': cashier,
           },
