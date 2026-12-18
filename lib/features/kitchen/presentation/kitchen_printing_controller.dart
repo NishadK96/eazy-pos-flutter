@@ -558,15 +558,17 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
       );
       if (!printed)
         throw StateError('The printer rejected the kitchen ticket.');
-      if (acknowledge) {
-        await _status(job.id, 'printed', attemptId);
-        if (refreshAfterPrint) await refreshJobs();
-      }
     } catch (error) {
       if (acknowledge) {
         await _reportFailure(job, attemptId, error.toString());
       }
       rethrow;
+    }
+    // Once submitted, an ERP acknowledgement or refresh failure must
+    // never mark this job failed and make it eligible for another print.
+    if (acknowledge) {
+      await _status(job.id, 'printed', attemptId);
+      if (refreshAfterPrint) await refreshJobs();
     }
   }
 

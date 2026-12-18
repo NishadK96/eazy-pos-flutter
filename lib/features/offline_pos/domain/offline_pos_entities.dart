@@ -91,6 +91,8 @@ class OfflineSaleRecord {
     required this.provisionalInvoiceRef,
     required this.createdAt,
     required this.payload,
+    this.ownerBusinessId,
+    this.ownerUserId,
     this.revision = 1,
     this.status = 'pending',
     this.message,
@@ -99,6 +101,8 @@ class OfflineSaleRecord {
 
   factory OfflineSaleRecord.fromJson(Map<String, dynamic> json) =>
       OfflineSaleRecord(
+        ownerBusinessId: json['owner_business_id']?.toString(),
+        ownerUserId: json['owner_user_id']?.toString(),
         localSaleId: '${json['local_sale_id'] ?? ''}',
         clientTransactionId: '${json['client_transaction_id'] ?? ''}',
         provisionalInvoiceRef: '${json['provisional_invoice_ref'] ?? ''}',
@@ -110,6 +114,24 @@ class OfflineSaleRecord {
         message: json['message']?.toString(),
         serverId: json['server_id']?.toString(),
       );
+
+  final String? ownerBusinessId, ownerUserId;
+
+  // Legacy orders carry only the ERP location (nested in sell for kitchens).
+  // Never infer ownership from the currently selected register alone.
+  bool belongsTo(OfflinePosContext context) {
+    final body = payload['_kind'] == 'kitchen' ? payload['sell'] : payload;
+    if (body is! Map || context.locationId.isEmpty ||
+        context.businessId.isEmpty || context.userId.isEmpty ||
+        body['location_id']?.toString() != context.locationId) return false;
+    bool matches(Object? value, String id) => value == null || value.toString() == id;
+    return matches(ownerBusinessId, context.businessId) &&
+        matches(ownerUserId, context.userId) &&
+        matches(payload['location_id'], context.locationId) &&
+        matches(payload['business_id'], context.businessId) &&
+        matches(body['business_id'], context.businessId) &&
+        matches(body['user_id'], context.userId);
+  }
 
   final String localSaleId, clientTransactionId, provisionalInvoiceRef, status;
   final DateTime createdAt;
@@ -134,6 +156,8 @@ class OfflineSaleRecord {
     String? serverId,
     bool clearMessage = false,
   }) => OfflineSaleRecord(
+    ownerBusinessId: ownerBusinessId,
+    ownerUserId: ownerUserId,
     localSaleId: localSaleId,
     clientTransactionId: clientTransactionId,
     provisionalInvoiceRef: provisionalInvoiceRef,
@@ -146,6 +170,8 @@ class OfflineSaleRecord {
   );
 
   Map<String, dynamic> toJson() => {
+    if (ownerBusinessId != null) 'owner_business_id': ownerBusinessId,
+    if (ownerUserId != null) 'owner_user_id': ownerUserId,
     'local_sale_id': localSaleId,
     'client_transaction_id': clientTransactionId,
     'provisional_invoice_ref': provisionalInvoiceRef,
@@ -172,6 +198,13 @@ class OfflinePosState {
   final bool syncing;
   final bool offlineCheckout;
   bool get ready => context?.active == true;
+
+  bool get isMoyasirVan1 =>
+      context?.businessId == '3' && context?.locationId == '48';
+
+  bool hasPreparedProduct(Product product) => catalog.products.any(
+    (cached) => cached.id == product.id && cached.variationId == product.variationId,
+  );
   int get kitchenPrintCount =>
       queue.where((item) => item.status == 'print_pending').length;
   int get awaitingSyncCount => pendingCount - kitchenPrintCount;

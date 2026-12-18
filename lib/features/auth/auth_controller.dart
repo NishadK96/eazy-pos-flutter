@@ -26,6 +26,9 @@ class AuthController extends AsyncNotifier<String?> {
   String? _activeSessionId;
   int _sessionRevision = 0;
 
+  SavedAccountProfile? _profile;
+  SavedAccountProfile? get activeProfile => _profile;
+
   int get sessionRevision => _sessionRevision;
 
   Future<String?> catalogSessionId() async =>
@@ -44,6 +47,7 @@ class AuthController extends AsyncNotifier<String?> {
             .read(apiProvider)
             .activateWebSession(resumable.first.sessionId, _webCsrfToken!);
         _activeSessionId = session.sessionId;
+        _profile = session.profile;
         return session.accessToken;
       } catch (_) {
         return null;
@@ -58,6 +62,7 @@ class AuthController extends AsyncNotifier<String?> {
           .read(apiProvider)
           .activateSession(id, refresh, await _sessions.deviceHeaders());
       await _sessions.saveSession(result.sessionId, result.refreshToken!);
+      _profile = result.profile;
       return result.accessToken;
     } catch (_) {
       return null;
@@ -94,6 +99,12 @@ class AuthController extends AsyncNotifier<String?> {
         await _rememberedLogin.clear();
       }
       _sessionRevision++;
+      final prepared = await OfflinePosStorage().preparedContext();
+      if (prepared != null && (prepared.businessId != session.profile.businessId ||
+          prepared.userId != session.profile.id)) {
+        await OfflinePosStorage().disableOfflineResume();
+      }
+      _profile = session.profile;
       state = AsyncData(session.accessToken);
       return LoginResult.success(session.accessToken);
     } on ApiException catch (error) {
@@ -183,6 +194,16 @@ class AuthController extends AsyncNotifier<String?> {
     return 'TLS-OTHER';
   }
 
+  Future<void> resolveActiveProfile() async {
+    if (activeProfile != null || state.asData?.value == null ||
+        state.asData?.value == 'offline-local-session') return;
+    final revision = sessionRevision;
+    final accounts = await savedAccounts();
+    if (ref.mounted && revision == sessionRevision && state.asData?.value != null) {
+      _profile = accounts.where((a) => a.active && !a.expired).firstOrNull?.profile;
+    }
+  }
+
   Future<List<SavedAccountSession>> savedAccounts() async {
     final String? activeId;
     final List<SavedAccountSession> accounts;
@@ -221,7 +242,9 @@ class AuthController extends AsyncNotifier<String?> {
           .activateSession(sessionId, refresh, await _sessions.deviceHeaders());
       await _sessions.saveSession(result.sessionId, result.refreshToken!);
     }
+    await OfflinePosStorage().disableOfflineResume();
     _sessionRevision++;
+    _profile = result.profile;
     state = AsyncData(result.accessToken);
   }
 
@@ -268,6 +291,7 @@ class AuthController extends AsyncNotifier<String?> {
           .activateSession(sessionId, refresh, await _sessions.deviceHeaders());
       await _sessions.saveSession(result.sessionId, result.refreshToken!);
     }
+    _profile = result.profile;
     state = AsyncData(result.accessToken);
     return result.accessToken;
   }
@@ -286,6 +310,7 @@ class AuthController extends AsyncNotifier<String?> {
   }
 
   Future<void> resetSavedDevice() async {
+    _profile = null;
     await OfflinePosStorage().disableOfflineResume();
     await _offlineCredentials.clear();
     await _rememberedLogin.clear();
@@ -315,6 +340,7 @@ class AuthController extends AsyncNotifier<String?> {
   }
 
   Future<void> logout() async {
+    _profile = null;
     await OfflinePosStorage().disableOfflineResume();
     await _offlineCredentials.clear();
     if (kIsWeb) {

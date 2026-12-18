@@ -569,9 +569,30 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         'Cached customer and location data are required.',
       );
     }
+    final offline = ref.read(offlinePosControllerProvider).asData?.value;
+    final kitchen = ref.read(kitchenPrintingControllerProvider).asData?.value;
+    if (offline?.isMoyasirVan1 == true && locationId == '48' &&
+        status == 'final' && printKitchenTicketOnSync &&
+        kitchen?.locationId == locationId && !kitchen!.hasActiveRoutes) {
+      final queueTicket = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('No active VAN1 kitchen route'),
+          content: const Text(
+            'You can keep the ticket pending for later, or save only this sale without requesting a kitchen ticket.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Sale only')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Keep ticket pending')),
+          ],
+        ),
+      );
+      if (!mounted || queueTicket == null) throw const ApiException('Order was not saved. Your cart is unchanged.');
+      printKitchenTicketOnSync = queueTicket;
+    }
     _pendingClientTransactionId ??=
         _offlineDraftClientId ?? _newClientTransactionId();
-    final offline = ref.read(offlinePosControllerProvider).asData?.value;
     final localKot = !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.windows ||
             defaultTargetPlatform == TargetPlatform.android) &&
@@ -650,6 +671,12 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _show('Order saved. Pair KITCHEN KOT in Printer settings. Ticket deferred until sync.');
       return sale;
     }
+    if (offline?.isMoyasirVan1 == true && status == 'final') {
+      _show(printKitchenTicketOnSync
+          ? 'Sale saved offline. Kitchen printing is pending.'
+          : 'Sale saved offline without a kitchen ticket.');
+      return sale;
+    }
     _show(
       '${status == 'draft'
           ? 'Offline draft'
@@ -678,7 +705,11 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
 
   List<Product> _visible(AppState store) {
     final query = _search.text.trim().toLowerCase();
-    return store.products
+    final offline = ref.read(offlinePosControllerProvider).asData?.value;
+    final products = _offlineCheckout && offline != null && offline.isMoyasirVan1
+        ? offline.catalog.products
+        : store.products;
+    return products
         .where((product) {
           if (!product.active) return false;
           if (_category.isNotEmpty && product.categoryId != _category)
@@ -2415,7 +2446,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   @override
   Widget build(BuildContext context) {
     final store = ref.watch(appStoreProvider);
-    ref.watch(offlinePosControllerProvider.select((mode) => mode.value?.offlineCheckout));
+    ref.watch(offlinePosControllerProvider.select((mode) => (
+      mode.asData?.value.offlineCheckout, mode.asData?.value.catalog,
+    )));
     ref.watch(authControllerProvider.select((auth) => auth.asData?.value == 'offline-local-session'));
     final orderTypes = ref.watch(orderTypeSettingsProvider).apply();
     final products = _visible(store);

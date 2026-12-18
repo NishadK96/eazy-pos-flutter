@@ -10,6 +10,8 @@ import '../cash_register/domain/cash_register_entities.dart';
 import '../cash_register/presentation/cash_register_controller.dart';
 import '../cash_register/presentation/cash_register_dialog.dart';
 import '../auth/account_menu.dart';
+import '../auth/auth_controller.dart';
+import '../offline_pos/presentation/offline_pos_controller.dart';
 import '../store/app_store.dart';
 import '../invoice_layouts/presentation/invoice_layout_controller.dart';
 import '../kitchen/presentation/kitchen_printing_controller.dart';
@@ -186,6 +188,14 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    final sync = ref.watch(offlinePosControllerProvider);
+    final saved = sync.asData?.value;
+    final offlineMode = saved?.offlineCheckout == true ||
+        ref.watch(authControllerProvider).asData?.value == 'offline-local-session';
+    final count = saved?.awaitingSyncCount ?? 0;
+    final syncLabel = saved == null ? context.tr('Sync')
+        : count > 0 ? '$count ${context.tr('Pending')}'
+        : context.tr(offlineMode ? 'Offline checkout' : 'Online checkout');
     final appState = ref.watch(appStoreProvider);
     final preferredPosMode = ref.watch(posOperatingModeProvider);
     final roleAccess = ref.watch(posRoleAccessProvider).asData?.value;
@@ -420,9 +430,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                               ),
                               const SizedBox(width: 7),
                             ],
-                            StatusBadge(context.tr('Online')),
-                            const SizedBox(width: 7),
-                            StatusBadge(context.tr('Synced')),
+                            Flexible(child: StatusBadge(syncLabel)),
                             const Spacer(),
                             PopupMenuButton<String>(
                               tooltip: context.tr('Language'),
@@ -881,49 +889,15 @@ class _AppShellState extends ConsumerState<AppShell> {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      Container(
-                        height: 38,
-                        padding: const EdgeInsets.symmetric(horizontal: 11),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF1F7F5),
-                          borderRadius: BorderRadius.circular(10),
+                      TextButton.icon(
+                        onPressed: () => context.go('/sync'),
+                        style: TextButton.styleFrom(
+                          backgroundColor: const Color(0xffedf6f3),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                         ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: const BoxDecoration(
-                                color: AppColors.primary,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              context.tr('Online'),
-                              style: const TextStyle(
-                                color: AppColors.primary,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            const Icon(
-                              Icons.check_circle_outline_rounded,
-                              size: 15,
-                              color: AppColors.primary,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              context.tr('Synced'),
-                              style: const TextStyle(
-                                color: AppColors.primary,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
+                        icon: Icon(count > 0 ? Icons.cloud_upload_outlined :
+                            offlineMode ? Icons.offline_bolt_outlined : Icons.cloud_outlined, size: 18),
+                        label: Text(syncLabel),
                       ),
                       if (width >= 1320) ...[
                         const SizedBox(width: 14),

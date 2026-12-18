@@ -5,6 +5,7 @@ import '../../../apis/api.dart';
 import '../../../core/network/api_provider.dart';
 import '../../../shared/models/entities.dart';
 import '../../auth/auth_controller.dart';
+import '../../kitchen/domain/kitchen_entities.dart';
 import '../../kitchen/presentation/kitchen_printing_controller.dart';
 import '../../pos/domain/client_sale_calculation.dart';
 import '../../store/app_store.dart';
@@ -21,9 +22,41 @@ final offlinePosControllerProvider =
 class OfflinePosController extends AsyncNotifier<OfflinePosState> {
   final _storage = OfflinePosStorage();
 
+  bool _matches(OfflinePosContext context) {
+    final session = ref.read(authControllerProvider).asData?.value;
+    if (session == null || session.isEmpty) return false;
+    final profile = ref.read(authControllerProvider.notifier).activeProfile;
+    if (profile == null) return session == 'offline-local-session';
+    return profile.businessId.isNotEmpty && profile.businessId == context.businessId &&
+        profile.id.isNotEmpty && profile.id == context.userId;
+  }
+
+  void _requireAccount(OfflinePosContext context) {
+    if (!ref.mounted || !_matches(context)) {
+      throw const ApiException('Prepare offline mode for the current account before continuing.');
+    }
+  }
+
   @override
   Future<OfflinePosState> build() async {
+    await ref.read(authControllerProvider.future);
+    if (!ref.mounted) return const OfflinePosState();
+    final auth = ref.read(authControllerProvider.notifier);
+    await auth.resolveActiveProfile();
+    if (!ref.mounted) return const OfflinePosState();
+    ref.watch(authControllerProvider.select((session) => (
+      session.asData?.value != null, auth.sessionRevision,
+      auth.activeProfile?.businessId, auth.activeProfile?.id,
+    )));
+    final session = ref.read(authControllerProvider).asData?.value;
+    if (session == null) return const OfflinePosState();
     final cached = await _storage.load();
+    final context = cached.context;
+    if (!ref.mounted) return const OfflinePosState();
+    if (context == null || !_matches(context)) {
+      ref.read(appStoreProvider.notifier).retainScopedOfflineSales(const {});
+      return const OfflinePosState();
+    }
     _hydrate(cached.catalog);
     _restoreQueuedKitchenSales(cached);
     final preferences = await SharedPreferences.getInstance();
@@ -45,7 +78,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
   }
 
   Future<void> setOfflineCheckout(bool enabled) async {
-    final current = state.value ?? await future;
+    final current = state.asData?.value ?? await future;
     if (enabled && !current.ready) {
       throw StateError('Prepare offline mode before switching checkout.');
     }
@@ -61,6 +94,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     required String cashRegisterId,
   }) async {
     final token = await _token();
+    await ref.read(authControllerProvider.notifier).resolveActiveProfile();
     var response = await ref
         .read(apiProvider)
         .offlineBootstrap(
@@ -71,7 +105,8 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     final firstBootstrap = _map(response['bootstrap']);
     final contextJson = _map(response['context'] ?? firstBootstrap['context']);
     final context = OfflinePosContext.fromJson(contextJson);
-    if (!context.active) {
+    _requireAccount(context);
+    if (!context.active || context.locationId != locationId) {
       throw const ApiException(
         'ERP did not authorize offline sales for this device. '
         'Ask your ERP administrator to check offline POS access.',
@@ -121,18 +156,25 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
           (metadata['changes_cursor'] as num?)?.toInt() ??
           0,
     );
-    final current = state.value ?? const OfflinePosState();
-    final updated = current.copyWith(context: context, catalog: catalog);
+    final queue = await _storage.queueFor(context);
+    _requireAccount(context);
+    final updated = OfflinePosState(
+      context: context, catalog: catalog, queue: queue,
+      offlineCheckout: state.value?.offlineCheckout ?? false,
+    );
+    await _storage.save(updated, persistQueue: false);
+    _requireAccount(context);
     state = AsyncData(updated);
-    await _storage.save(updated);
     _hydrate(catalog);
+    _restoreQueuedKitchenSales(updated);
   }
 
   Future<void> refreshCatalogChanges() async {
-    final current = state.value ?? await future;
+    final current = state.asData?.value ?? await future;
     final context = current.context;
     if (context == null || !context.active || !current.catalog.isNotEmpty)
       return;
+    _requireAccount(context);
     var catalog = current.catalog;
     var cursor = catalog.changesCursor;
     var hasMore = true;
@@ -153,7 +195,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
       );
       final updated = current.copyWith(catalog: catalog);
       state = AsyncData(updated);
-      await _storage.save(updated);
+      await _storage.save(updated, persistQueue: false);
       hasMore = page['has_more'] == true;
     }
     _hydrate(catalog);
@@ -168,15 +210,20 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     String? clientTransactionId,
     String paymentMethod = 'cash',
   }) async {
-    final current = state.value ?? await future;
+    final current = state.asData?.value ?? await future;
     final context = current.context;
     if (context == null || !context.active) {
       throw const ApiException(
         'Offline POS is not prepared. Connect once and prepare offline mode from Sync.',
       );
     }
+    _requireAccount(context);
     final appState = ref.read(appStoreProvider);
     if (appState.cart.isEmpty) throw const ApiException('The cart is empty.');
+    if (current.isMoyasirVan1 &&
+        appState.cart.any((line) => !current.hasPreparedProduct(line.product))) {
+      throw const ApiException('This cart includes products outside the VAN1 offline catalog. Use online checkout or update the catalog.');
+    }
     final customer =
         appState.customer ??
         (appState.customers.isEmpty ? null : appState.customers.first);
@@ -216,6 +263,8 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
         );
     final queuedSale = ref.read(appStoreProvider).lastSale!;
     final record = OfflineSaleRecord(
+      ownerBusinessId: context.businessId,
+      ownerUserId: context.userId,
       localSaleId: queuedSale.localId,
       clientTransactionId: clientId,
       provisionalInvoiceRef: provisional,
@@ -255,7 +304,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     bool printKitchenTicketOnSync = true,
     void Function()? onLocalKotReserved,
   }) async {
-    final current = state.value ?? await future;
+    final current = state.asData?.value ?? await future;
     final context = current.context;
     if (context == null ||
         !context.active ||
@@ -275,9 +324,14 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
         'This kitchen order contains local-only data and cannot sync.',
       );
     }
+    _requireAccount(context);
     final existingIndex = current.queue.indexWhere(
       (item) => item.clientTransactionId == clientTransactionId,
     );
+    if (current.isMoyasirVan1 && existingIndex < 0 &&
+        lines.any((line) => !current.hasPreparedProduct(line.product))) {
+      throw const ApiException('This cart includes products outside the VAN1 offline catalog. Use online checkout or update the catalog.');
+    }
     if (existingIndex >= 0 &&
         (current.queue[existingIndex].payload['_kind'] != 'kitchen' ||
             !current.queue[existingIndex].pending ||
@@ -304,6 +358,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
       if (await prefs.setInt(key, next)) {
         printRef = '74-${next.toString().padLeft(6, '0')}';
       }
+      _requireAccount(context);
     }
     final alreadyReserved = previous?.payload['_local_kot'] == true;
     final provisional = existingIndex >= 0
@@ -387,6 +442,8 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
         ],
     };
     final record = OfflineSaleRecord(
+      ownerBusinessId: context.businessId,
+      ownerUserId: context.userId,
       localSaleId: sale.localId,
       clientTransactionId: clientTransactionId,
       provisionalInvoiceRef: provisional,
@@ -436,7 +493,8 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
       queue.add(record);
     }
     final updated = current.copyWith(queue: queue);
-    await _storage.saveQueue(updated.queue);
+    await _storage.saveQueue(updated.queue, context: context);
+    _requireAccount(context);
     state = AsyncData(updated);
     ref.read(appStoreProvider.notifier).addQueuedKitchenSale(sale);
     if (localKot) onLocalKotReserved();
@@ -444,12 +502,14 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
   }
 
   Future<void> dismissSyncedKitchenTickets(Set<String> confirmedIds) async {
-    final current = state.value ?? await future;
-    if (current.syncing || confirmedIds.isEmpty) return;
+    final current = state.asData?.value ?? await future;
+    final context = current.context;
+    if (current.syncing || confirmedIds.isEmpty || context == null) return;
+    _requireAccount(context);
 
     final queue = [
       for (final record in current.queue)
-        if (record.canDismissKitchenTicket &&
+        if (record.belongsTo(context) && record.canDismissKitchenTicket &&
             confirmedIds.contains(record.clientTransactionId))
           record.copyWith(status: 'synchronized', clearMessage: true)
         else
@@ -457,26 +517,31 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     ];
     state = AsyncData(current.copyWith(syncing: true));
     try {
-      await _storage.saveQueue(queue);
-      state = AsyncData(current.copyWith(queue: queue));
+      await _storage.saveQueue(queue, context: context);
+      if (_matches(context)) state = AsyncData(current.copyWith(queue: queue));
     } catch (_) {
-      state = AsyncData(current);
+      if (_matches(context)) state = AsyncData(current);
       rethrow;
     }
   }
 
   Future<void> syncNow({bool retryKitchenPrints = false}) async {
-    final current = state.value ?? await future;
+    final current = state.asData?.value ?? await future;
     if (current.syncing) return;
     final context = current.context;
+    if (context == null) return;
+    _requireAccount(context);
+    final operation = ref;
+    bool active() => operation.mounted && _matches(context) &&
+        state.asData?.value.context?.id == context.id;
     final pending = current.queue
         .where(
           (item) =>
-              item.pending &&
+              item.belongsTo(context) && item.pending &&
               (item.status == 'print_pending') == retryKitchenPrints,
         )
         .toList();
-    if (context == null || pending.isEmpty) return;
+    if (pending.isEmpty) return;
     state = AsyncData(current.copyWith(syncing: true));
     var queue = [...current.queue];
     try {
@@ -485,6 +550,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
           .where((item) => item.payload['_kind'] != 'kitchen')
           .toList();
       for (var offset = 0; offset < retailPending.length; offset += 25) {
+        if (!active()) return;
         final batch = retailPending.skip(offset).take(25).toList();
         final response = await ref
             .read(apiProvider)
@@ -500,12 +566,13 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
           final index = queue.indexWhere(
             (item) => item.clientTransactionId == clientId,
           );
-          if (index < 0) continue;
+          if (index < 0 || !batch.any((item) => item.clientTransactionId == clientId)) continue;
           final status = '${outcome['status'] ?? 'temp_retry'}';
           queue[index] = queue[index].copyWith(
             status: status,
             message: outcome['message']?.toString(),
           );
+          if (!active()) continue;
           final success =
               status == 'synchronized' || status == 'already_synchronized';
           ref
@@ -524,6 +591,8 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
                 zatcaStatus: outcome['zatca_status']?.toString(),
               );
         }
+        await _storage.saveQueue(queue, context: context);
+        if (!active()) return;
       }
       for (final record in pending.where(
         (item) => item.payload['_kind'] == 'kitchen',
@@ -532,8 +601,10 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
           (item) => item.clientTransactionId == record.clientTransactionId,
         );
         if (index < 0) continue;
+        if (!active()) return;
         try {
           final sell = Map<String, dynamic>.from(record.payload['sell'] as Map);
+          Map<String, dynamic>? newSale;
           var transactionId = record.serverId;
           String? invoiceNo;
           if (transactionId == null || transactionId.isEmpty) {
@@ -543,6 +614,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
             transactionId =
                 '${response['transaction_id'] ?? response['server_transaction_id'] ?? response['id'] ?? ''}';
             invoiceNo = response['invoice_no']?.toString();
+            if (record.status != 'print_pending') newSale = response;
           }
           if (transactionId.isEmpty) {
             throw const ApiException(
@@ -557,7 +629,8 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
             serverId: transactionId,
             clearMessage: true,
           );
-          await _storage.saveQueue(queue);
+          await _storage.saveQueue(queue, context: context);
+          if (!active()) return;
           state = AsyncData(current.copyWith(queue: [...queue], syncing: true));
           ref
               .read(appStoreProvider.notifier)
@@ -568,13 +641,24 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
                 invoiceNo: invoiceNo,
               );
           if (shouldPrint) {
+            if (!active()) return;
+            // Prefer tickets returned with this sale. Retries must fetch live
+            // statuses so a previously printed ticket is never replayed.
+            final jobs = newSale == null
+                ? null
+                : KitchenJobsResult.fromSaleResponse(newSale);
             await ref
                 .read(kitchenPrintingControllerProvider.notifier)
                 .refresh();
+            if (!active()) return;
             await ref
                 .read(kitchenPrintingControllerProvider.notifier)
                 .processTransaction(
                   transactionId,
+                  saleJobs: jobs != null && jobs.jobs.isNotEmpty &&
+                          jobs.jobs.every((j) => j.transactionId == transactionId)
+                      ? jobs
+                      : null,
                   locationId:
                       sell['location_id']?.toString() ?? context.locationId,
                 );
@@ -582,7 +666,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
               status: 'synchronized',
               clearMessage: true,
             );
-            await _storage.saveQueue(queue);
+            await _storage.saveQueue(queue, context: context);
           }
         } catch (error) {
           queue[index] = queue[index].copyWith(
@@ -592,15 +676,15 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
             message: error.toString(),
           );
           final interim = current.copyWith(queue: queue, syncing: true);
-          state = AsyncData(interim);
-          await _storage.saveQueue(interim.queue);
+          if (active()) state = AsyncData(interim);
+          await _storage.saveQueue(interim.queue, context: context);
         }
       }
       final updated = current.copyWith(queue: queue, syncing: false);
-      state = AsyncData(updated);
-      await _storage.saveQueue(updated.queue);
+      if (active()) state = AsyncData(updated);
+      await _storage.saveQueue(updated.queue, context: context);
     } catch (_) {
-      state = AsyncData(current.copyWith(queue: queue, syncing: false));
+      if (active()) state = AsyncData(current.copyWith(queue: queue, syncing: false));
       rethrow;
     }
   }
@@ -945,6 +1029,9 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
   }
 
   void _restoreQueuedKitchenSales(OfflinePosState cached) {
+    ref.read(appStoreProvider.notifier).retainScopedOfflineSales(
+      cached.queue.map((order) => order.localSaleId).toSet(),
+    );
     final store = ref.read(appStoreProvider);
     for (final record in cached.queue.where(
       (item) => item.payload['_kind'] == 'kitchen' && item.pending,

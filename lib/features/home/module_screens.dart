@@ -23,6 +23,7 @@ import '../zatca/presentation/zatca_screen.dart';
 import '../zatca/presentation/zatca_controller.dart';
 import '../invoice_layouts/presentation/invoice_layout_controller.dart';
 import '../cash_register/presentation/cash_register_controller.dart';
+import '../offline_pos/domain/sync_error_message.dart';
 import '../offline_pos/presentation/offline_pos_controller.dart';
 import '../../core/network/api_provider.dart';
 import '../auth/auth_controller.dart';
@@ -31,6 +32,8 @@ import '../settings/application/pos_operating_mode_controller.dart';
 import '../settings/application/payment_method_settings_controller.dart';
 import '../settings/application/order_type_settings_controller.dart';
 import '../app_update/presentation/app_update_settings_card.dart';
+
+part 'sync_workspace.dart';
 
 final saleReturnsProvider = FutureProvider.autoDispose<List<SaleReturnRecord>>(
   (ref) => ref.watch(backendControllerProvider.notifier).saleReturns(),
@@ -6809,6 +6812,31 @@ class LegacyReportsScreen extends ConsumerWidget {
   }
 }
 
+// A setup check must never submit a sale or generate a ticket.
+final _van1PrinterCheck = FutureProvider.autoDispose<String?>((ref) async {
+  final token = ref.watch(authControllerProvider).asData?.value;
+  if (token == null || token == 'offline-local-session') {
+    return 'Connect to ERP to check VAN1 kitchen printers.';
+  }
+  final api = ref.read(apiProvider);
+  final settings = ref.watch(printerControllerProvider.select((s) => s.settings));
+  try {
+    final options = await api.kitchenPrinterOptions(accessToken: token, locationId: '48');
+    if (options.printers.isEmpty) {
+      return 'VAN1 has no ERP kitchen printer. Register a printer in ERP, then add a route and pair it in Printer settings.';
+    }
+    final routes = await api.kitchenPrinterRoutes(accessToken: token, locationId: '48');
+    final active = routes.where((r) => r.isActive);
+    if (active.isEmpty) return 'VAN1 has no active kitchen route. Add a route in Printer settings.';
+    if (!active.any((r) => settings.kitchenPrinterBindings[r.printer.id]?.isNotEmpty == true)) {
+      return 'Pair the VAN1 kitchen printer with a local printer in Printer settings.';
+    }
+    return null;
+  } catch (_) {
+    return 'Could not verify VAN1 printer setup. Check ERP connectivity and permissions.';
+  }
+});
+
 class SyncScreen extends ConsumerWidget {
   const SyncScreen({super.key});
   Future<void> _dismissKitchenTickets(
@@ -6821,8 +6849,9 @@ class SyncScreen extends ConsumerWidget {
       builder: (context) => AlertDialog(
         title: const Text('Dismiss pending kitchen tickets?'),
         content: Text(
-          'Dismiss ${ids.length} pending print requests for sales already in ERP. '
-          'Sales waiting to sync will stay in the queue.',
+          context.isArabic
+              ? 'سيتم تجاهل طلبات الطباعة المعلقة (${ids.length}) للمبيعات المسجلة. ستبقى الطلبات غير المرسلة محفوظة.'
+              : 'Remove ${ids.length} pending print requests for sales already in EazyERP. Saved orders will stay on this device.',
         ),
         actions: [
           TextButton(
@@ -6851,360 +6880,7 @@ class SyncScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final s = ref.watch(appStoreProvider);
-    final offline = ref.watch(offlinePosControllerProvider);
-    final register = ref.watch(cashRegisterControllerProvider).value;
-    final offlineState = offline.value;
-    final offlineCheckout = offlineState?.offlineCheckout == true ||
-        ref.watch(authControllerProvider).asData?.value == 'offline-local-session';
-    final dismissibleTicketIds = <String>{
-      for (final order in offlineState?.queue ?? const [])
-        if (order.canDismissKitchenTicket) order.clientTransactionId,
-    };
-    final pendingMessages = {
-      for (final order in offlineState?.queue ?? const [])
-        if (order.pending && order.message != null) order.message!,
-    };
-    return PagePad(
-      child: ListView(
-        children: [
-          const PageTitle(
-            'Synchronization',
-            subtitle: 'Refresh data directly from EazyERP.',
-          ),
-          const SizedBox(height: 18),
-          LayoutBuilder(
-            builder: (_, c) => GridView.count(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisCount: 3,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: c.maxWidth > 700 ? 2.3 : .95,
-              children: [
-                const MetricCard(
-                  label: 'Internet status',
-                  value: 'Online',
-                  icon: Icons.wifi,
-                ),
-                MetricCard(
-                  label: 'Products',
-                  value: '${s.products.length}',
-                  icon: Icons.inventory_2_outlined,
-                ),
-                MetricCard(
-                  label: 'Customers',
-                  value: '${s.customers.length}',
-                  icon: Icons.people_outline,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 18),
-          Surface(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Offline POS readiness',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                    StatusBadge(
-                      offlineState?.ready == true ? 'Ready' : 'Not prepared',
-                      color: offlineState?.ready == true
-                          ? AppColors.primary
-                          : AppColors.danger,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  offlineState?.ready == true
-                      ? '${offlineState!.awaitingSyncCount} order(s) waiting to sync. ${offlineState.kitchenPrintCount} synced order(s) waiting for kitchen printing. ${offlineState.catalog.products.length} products cached. Authorization expires ${DateFormat('dd MMM yyyy, HH:mm').format(offlineState.context!.authorizedUntil.toLocal())}.'
-                      : 'Connect once with an open register to authorize this device for offline sales.',
-                  style: const TextStyle(color: AppColors.muted),
-                ),
-                if (offlineState?.queue.any(
-                      (item) => item.status == 'print_pending',
-                    ) ==
-                    true) ...[
-                  const SizedBox(height: 8),
-                  const Text(
-                    'A kitchen order reached the server but its ticket has not printed. Check printer routes, then retry sync.',
-                    style: TextStyle(color: AppColors.danger),
-                  ),
-                ],
-                for (final message in pendingMessages.take(3)) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    message,
-                    style: const TextStyle(color: AppColors.danger),
-                  ),
-                ],
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    Chip(
-                      avatar: Icon(offlineCheckout
-                          ? Icons.offline_bolt_outlined
-                          : Icons.cloud_done_outlined),
-                      label: Text(offlineCheckout
-                          ? 'Offline checkout active'
-                          : 'Online checkout active'),
-                    ),
-                    FilledButton.icon(
-                      onPressed:
-                          offline.isLoading ||
-                              register == null ||
-                              s.locations.isEmpty
-                          ? null
-                          : () async {
-                              try {
-                                await ref
-                                    .read(offlinePosControllerProvider.notifier)
-                                    .prepare(
-                                      locationId: register.locationId,
-                                      cashRegisterId: register.id,
-                                    );
-                                await ref
-                                    .read(offlinePosControllerProvider.notifier)
-                                    .setOfflineCheckout(true);
-                                try {
-                                  await ref
-                                      .read(
-                                        invoiceLayoutControllerProvider
-                                            .notifier,
-                                      )
-                                      .downloadOfflinePosLayouts(
-                                        register.locationId,
-                                      );
-                                } catch (_) {
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                          'Offline sales are ready. ERP layouts could not be downloaded for this location.',
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                  return;
-                                }
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Offline POS is ready on this device.',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              } catch (error) {
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text(error.toString())),
-                                  );
-                                }
-                              }
-                            },
-                      icon: const Icon(Icons.offline_bolt_outlined),
-                      label: const Text('Prepare and use offline checkout'),
-                    ),
-                    if (offlineState?.ready == true && !offlineCheckout)
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.offline_bolt_outlined),
-                        label: const Text('Use prepared offline checkout'),
-                        onPressed: () async {
-                          try {
-                            await ref
-                                .read(offlinePosControllerProvider.notifier)
-                                .setOfflineCheckout(true);
-                          } catch (error) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(error.toString())),
-                              );
-                            }
-                          }
-                        },
-                      ),
-                    if (offlineState?.context != null ||
-                        ref.watch(authControllerProvider).asData?.value == 'offline-local-session')
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.cloud_done_outlined),
-                        label: const Text('Use online checkout'),
-                        onPressed: !offlineCheckout ? null : () async {
-                          try {
-                            await ref
-                                .read(offlinePosControllerProvider.notifier)
-                                .resumeOnlineCheckout();
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Online checkout selected.'),
-                                ),
-                              );
-                            }
-                          } catch (error) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(error.toString())),
-                              );
-                            }
-                          }
-                        },
-                      ),
-                    OutlinedButton.icon(
-                      onPressed:
-                          (offlineState?.awaitingSyncCount ?? 0) == 0 ||
-                              offlineState?.syncing == true
-                          ? null
-                          : () async {
-                              try {
-                                await ref
-                                    .read(offlinePosControllerProvider.notifier)
-                                    .syncNow();
-                              } catch (error) {
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text(error.toString())),
-                                  );
-                                }
-                              }
-                            },
-                      icon: offlineState?.syncing == true
-                          ? const SizedBox.square(
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.cloud_sync_outlined),
-                      label: Text(
-                        'Sync queued orders (${offlineState?.awaitingSyncCount ?? 0})',
-                      ),
-                    ),
-                    if ((offlineState?.kitchenPrintCount ?? 0) > 0)
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.print_outlined),
-                        label: Text(
-                          'Retry kitchen tickets (${offlineState!.kitchenPrintCount})',
-                        ),
-                        onPressed: offlineState.syncing
-                            ? null
-                            : () async {
-                                try {
-                                  await ref
-                                      .read(
-                                        offlinePosControllerProvider.notifier,
-                                      )
-                                      .syncNow(retryKitchenPrints: true);
-                                } catch (error) {
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text(error.toString())),
-                                    );
-                                  }
-                                }
-                              },
-                      ),
-                    if (dismissibleTicketIds.isNotEmpty)
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.block_outlined),
-                        label: Text(
-                          'Dismiss pending kitchen tickets (${dismissibleTicketIds.length})',
-                        ),
-                        onPressed: offlineState?.syncing == true
-                            ? null
-                            : () => _dismissKitchenTickets(
-                                context,
-                                ref,
-                                dismissibleTicketIds,
-                              ),
-                      ),
-                    OutlinedButton.icon(
-                      onPressed:
-                          offlineState?.ready != true || offline.isLoading
-                          ? null
-                          : () async {
-                              try {
-                                await ref
-                                    .read(offlinePosControllerProvider.notifier)
-                                    .refreshCatalogChanges();
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Offline catalog is up to date.',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              } catch (error) {
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text(error.toString())),
-                                  );
-                                }
-                              }
-                            },
-                      icon: const Icon(Icons.inventory_2_outlined),
-                      label: const Text('Update offline catalog'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 18),
-          Surface(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        context.tr('Backend data'),
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                    FilledButton.icon(
-                      onPressed: () =>
-                          ref.invalidate(backendControllerProvider),
-                      icon: const Icon(Icons.sync),
-                      label: Text(context.tr('Sync now')),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                const ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.cloud_done_outlined),
-                  title: Text('API-backed mode'),
-                  subtitle: Text(
-                    'Products, categories, customers, sales, stock, and reports are loaded from EazyERP.',
-                  ),
-                  trailing: StatusBadge('Connected'),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context, WidgetRef ref) => _SyncWorkspace(this);
 }
 
 class SettingsScreen extends ConsumerWidget {

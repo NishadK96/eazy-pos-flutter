@@ -120,6 +120,7 @@ class AppState {
     Customer? customer,
     bool clearCustomer = false,
     Sale? lastSale,
+    bool clearLastSale = false,
     List<HeldCart>? heldCarts,
     int? grossDiscount,
     String? grossDiscountType,
@@ -146,7 +147,7 @@ class AppState {
     profitLoss: profitLoss ?? this.profitLoss,
     cart: cart ?? this.cart,
     customer: clearCustomer ? null : customer ?? this.customer,
-    lastSale: lastSale ?? this.lastSale,
+    lastSale: clearLastSale ? null : lastSale ?? this.lastSale,
     heldCarts: heldCarts ?? this.heldCarts,
     grossDiscount: grossDiscount ?? this.grossDiscount,
     grossDiscountType: grossDiscountType ?? this.grossDiscountType,
@@ -250,7 +251,20 @@ class AppStore extends Notifier<AppState> {
     );
   }
 
+  void retainScopedOfflineSales(Set<String> visibleIds) {
+    bool foreign(Sale sale) => sale.serverId == null &&
+        sale.syncStatus == SyncStatus.pending && !visibleIds.contains(sale.localId);
+    final sales = state.sales.where((sale) => !foreign(sale)).toList();
+    final clear = state.lastSale != null && foreign(state.lastSale!);
+    if (clear || sales.length != state.sales.length) {
+      state = state.copyWith(sales: sales, clearLastSale: clear);
+    }
+  }
+
   void clearCashierContext() => state = state.copyWith(
+    clearLastSale: true,
+    sales: state.sales.where((sale) => sale.serverId != null ||
+        sale.syncStatus != SyncStatus.pending).toList(),
     orderTaxId: '',
     cart: [],
     heldCarts: [],

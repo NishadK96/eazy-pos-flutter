@@ -32,6 +32,7 @@ class _WindowsUpdateGateState extends ConsumerState<WindowsUpdateGate> {
     super.didChangeDependencies();
     // Dedicated manual-update packages keep Settings updates available.
     if (const bool.fromEnvironment('MANUAL_UPDATES_ONLY')) return;
+    if (kDebugMode) return;
     if (_started || kIsWeb || defaultTargetPlatform != TargetPlatform.windows) {
       return;
     }

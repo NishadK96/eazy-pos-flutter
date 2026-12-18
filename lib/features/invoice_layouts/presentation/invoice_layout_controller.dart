@@ -778,8 +778,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       locationId,
       onReceiptTiming: onReceiptTiming,
     );
-    final anasWindows = !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.windows &&
+    final anasThermal = !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.android) &&
         usesAnasThermalProfile(
           offlineLayout.manifest,
           currentBusinessId: ref.read(offlinePosControllerProvider).value?.context?.businessId,
@@ -787,7 +788,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     final layoutId = (offlineLayout.manifest['layout'] as Map?)?['id'];
     final provisional = await _renderProvisional(
       sale, offlineLayout, arabic: arabic, phaseOneQr: phaseOneQr,
-      anasWindows: anasWindows,
+      anasThermal: anasThermal,
       onTiming: onReceiptTiming,
     );
     onReceiptTiming?.call(
@@ -799,7 +800,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       final width = (spec['paper'] as Map?)?['paper_width_mm'];
       return ErpInvoicePdf(
         bytes: provisional,
-        useWindowsDriver: anasWindows,
+        useWindowsDriver: anasThermal && defaultTargetPlatform == TargetPlatform.windows,
         fileName: 'Receipt ${sale.invoiceNo}.pdf',
         paperWidthMm: width is num ? width.toInt() : null,
       );
@@ -865,7 +866,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     Sale sale, OfflineInvoiceLayoutBundle bundle, {
     required bool arabic,
     String? phaseOneQr,
-    required bool anasWindows,
+    required bool anasThermal,
     void Function(String)? onTiming,
   }) async {
     final spec = bundle.manifest['provisional_render'];
@@ -945,7 +946,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
           'meta': {
             ...defaults['meta'] as Map<String, dynamic>,
             'invoice_no': arabicSimple
-                ? (anasWindows ? sale.offlinePrintRef : null) ?? compactOfflineBillReference(sale.invoiceNo)
+                ? (anasThermal ? sale.offlinePrintRef : null) ?? compactOfflineBillReference(sale.invoiceNo)
                 : sale.invoiceNo,
             'date': date,
             'cashier': cashier,
@@ -1004,7 +1005,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       final renderer = ConnectorReceiptLayout.provisional(
         {...spec, 'values': values},
         phaseOneQr: phaseOneQr,
-        anasWindows: anasWindows,
+        anasThermal: anasThermal,
         offlineLogo: bundle.assets['logo'],
         useSimplifiedHeading: sale.status == 'final' && !sale.customer.isBusiness,
       )..onProductStyle = onTiming;
@@ -1015,7 +1016,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
                 sha256.convert(bytes).toString();
             if (hash != asset['sha256']) return null;
             _verifiedProvisionalHashes[bytes] = hash;
-            if (anasWindows && asset['id'] == 'logo') {
+            if (anasThermal && asset['id'] == 'logo') {
               final printedLogo = await compute(ditherReceiptLogo, bytes);
               onTiming?.call('Anas logo clustered 203dpi');
               return printedLogo;

@@ -13,7 +13,14 @@ class OfflinePosStorage {
   static const _catalogKey = 'offline_pos_catalog_v1';
   static const _resumeAllowedKey = 'offline_pos_resume_allowed_v1';
 
+  Future<OfflinePosContext?> preparedContext() async {
+    final raw = (await SharedPreferences.getInstance()).getString(_contextKey);
+    if (raw == null) return null;
+    return OfflinePosContext.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+  }
+
   Future<OfflinePosState> load() async {
+    await _writes;
     final preferences = await SharedPreferences.getInstance();
     return compute(_decodeState, (
       context: preferences.getString(_contextKey),
@@ -28,18 +35,19 @@ class OfflinePosStorage {
     final (context: contextText, queue: queueText, catalog: catalogText) =
         snapshot;
     final queueJson = queueText == null ? const [] : jsonDecode(queueText);
+    final context = contextText == null
+        ? null
+        : OfflinePosContext.fromJson(
+            Map<String, dynamic>.from(jsonDecode(contextText) as Map),
+          );
     return OfflinePosState(
-      context: contextText == null
-          ? null
-          : OfflinePosContext.fromJson(
-              Map<String, dynamic>.from(jsonDecode(contextText) as Map),
-            ),
+      context: context,
       catalog: catalogText == null
           ? const OfflineCatalog()
           : _catalogFromJson(
               Map<String, dynamic>.from(jsonDecode(catalogText) as Map),
             ),
-      queue: queueJson is List
+      queue: context != null && queueJson is List
           ? queueJson
                 .whereType<Map>()
                 .map(
@@ -47,13 +55,54 @@ class OfflinePosStorage {
                     Map<String, dynamic>.from(item),
                   ),
                 )
+                .where((item) => item.belongsTo(context))
                 .toList(growable: false)
           : const [],
     );
   }
 
-  Future<void> saveQueue(List<OfflineSaleRecord> queue) async {
-    final payload = jsonEncode(queue.map((item) => item.toJson()).toList());
+  Future<List<OfflineSaleRecord>> queueFor(OfflinePosContext context) async {
+    await _writes;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = await readWindowsSaleQueue() ?? prefs.getString(_queueKey);
+    return _decodeState((context: jsonEncode(context.toJson()), queue: raw, catalog: null)).queue;
+  }
+
+  // Serialize read/merge/write across provider rebuilds and account changes.
+  // A scoped list must never replace the entire shared queue.
+  static Future<void> _writes = Future.value();
+
+  Future<void> saveQueue(List<OfflineSaleRecord> queue, {required OfflinePosContext context}) {
+    final snapshot = List<OfflineSaleRecord>.of(queue);
+    final write = _writes.then((_) => _mergeQueue(snapshot, context));
+    _writes = write.catchError((Object _) {});
+    return write;
+  }
+
+  Future<void> _mergeQueue(List<OfflineSaleRecord> queue, OfflinePosContext context) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = await readWindowsSaleQueue() ?? prefs.getString(_queueKey);
+    final rows = raw == null ? <dynamic>[] : jsonDecode(raw) as List;
+    final updates = <(String, String), OfflineSaleRecord>{};
+    for (final record in queue) {
+      final key = (record.clientTransactionId, record.localSaleId);
+      if (!record.belongsTo(context) || updates.containsKey(key)) {
+        throw StateError('Offline order ownership or identity mismatch.');
+      }
+      updates[key] = record;
+    }
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i] as Map<String, dynamic>;
+      final old = OfflineSaleRecord.fromJson(row);
+      if (!old.belongsTo(context)) continue;
+      final replacement = updates.remove((old.clientTransactionId, old.localSaleId));
+      if (replacement == null) continue;
+      final merged = {...row, ...replacement.toJson()};
+      if (replacement.message == null) merged.remove('message');
+      rows[i] = merged;
+    }
+    rows.addAll(updates.values.map((record) => record.toJson()));
+    final payload = jsonEncode(rows);
     if (await writeWindowsSaleQueue(payload)) return;
     final saved = await (await SharedPreferences.getInstance()).setString(
       _queueKey, payload,
@@ -61,13 +110,15 @@ class OfflinePosStorage {
     if (!saved) throw StateError('Unable to save the offline sale queue.');
   }
 
-  Future<void> save(OfflinePosState state) async {
+  Future<void> save(OfflinePosState state, {bool persistQueue = true}) async {
     final preferences = await SharedPreferences.getInstance();
     final context = state.context;
     if (context != null) {
       await preferences.setString(_contextKey, jsonEncode(context.toJson()));
     }
-    await saveQueue(state.queue);
+    if (persistQueue && context != null && state.queue.isNotEmpty) {
+      await saveQueue(state.queue, context: context);
+    }
     await preferences.setString(
       _catalogKey,
       await compute(_encodeCatalog, state.catalog),

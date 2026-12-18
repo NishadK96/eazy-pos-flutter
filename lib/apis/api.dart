@@ -2553,9 +2553,22 @@ class Api {
               ? null
               : {'location_id': locationId},
         );
-    final response = await _client
+    Future<http.Response> generate() => _client
         .post(uri, headers: _jsonHeaders(accessToken), body: '{}')
         .timeout(const Duration(seconds: 30));
+    late final http.Response response;
+    try {
+      response = await generate();
+    } on http.ClientException catch (error) {
+      // Only a failed initial lookup is safe to repeat. A timeout may
+      // mean that ERP already processed this POST.
+      if (error.uri != uri ||
+          !error.message.toLowerCase().contains('failed host lookup')) {
+        rethrow;
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
+      response = await generate();
+    }
     final root = _requireObject(response, 'kitchen print-job generation');
     return KitchenJobsResult.fromJson(_map(root['data']));
   }

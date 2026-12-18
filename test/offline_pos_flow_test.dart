@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:eazy_pos/features/kitchen/application/anas_offline_kot.dart';
 import 'package:eazy_pos/features/printers/application/printer_document_service.dart';
 
@@ -14,6 +15,23 @@ import 'package:eazy_pos/shared/models/entities.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeAuthController extends AuthController {
+  void changeAccount() {
+    other = true;
+    state = const AsyncData('second-test-session');
+  }
+  bool other = false;
+  bool van1 = false;
+  bool anas = false;
+  @override
+  SavedAccountProfile get activeProfile => anas ? const SavedAccountProfile(
+    id:'3',businessId:'70',username:'anas',name:'Anas',
+  ) : van1 ? const SavedAccountProfile(
+    id:'3',businessId:'3',username:'van',name:'VAN1',
+  ) : other ? const SavedAccountProfile(
+    id: '9', businessId: '8', username: 'other', name: 'Other',
+  ) : const SavedAccountProfile(
+    id: '3', businessId: '7', username: 'test', name: 'Test',
+  );
   @override
   Future<String?> build() async => 'test-access-token';
 }
@@ -32,7 +50,8 @@ class _OfflineApi extends Api {
     kitchenSales.add(sell);
     return {'transaction_id': 555};
   }
-
+  Future<void> Function()? duringSync;
+  final sent = <Map<String, dynamic>>[];
 
   @override
   Future<List<PaymentOption>> paymentOptions(String token) async => const [
@@ -106,6 +125,8 @@ class _OfflineApi extends Api {
     required List<Map<String, dynamic>> batch,
   }) async {
     syncCalls++;
+    sent.addAll(batch);
+    await duringSync?.call();
     return {
       'data': [
         {
@@ -136,11 +157,11 @@ void main() {
     final api = _OfflineApi();
     final context = OfflinePosContext(id:'anas',locationId:'74',cashRegisterId:'12',
         businessId:'70',userId:'3',authorizedUntil:DateTime.now().add(const Duration(days:1)));
-    await OfflinePosStorage().save(OfflinePosState(context:context, catalog:const OfflineCatalog()));
+    await OfflinePosStorage().save(OfflinePosState(context:context, catalog:const OfflineCatalog()),persistQueue:false);
     Future<ProviderContainer> start() async {
       final c = _container(api);
       addTearDown(c.dispose);
-
+      (c.read(authControllerProvider.notifier) as _FakeAuthController).anas = true;
       await c.read(offlinePosControllerProvider.future);
       return c;
     }
@@ -172,7 +193,107 @@ void main() {
     expect(restarted.read(offlinePosControllerProvider).requireValue.queue.single.status,'synchronized');
   });
 
+  test('VAN1 blocks new out-of-catalog orders without changing its queue', () async {
+    final api = _OfflineApi();
+    final container = _container(api);
+    addTearDown(container.dispose);
+    final prefs = await SharedPreferences.getInstance();
+    const key = 'offline_pos_queue_v1';
+    final row = OfflineSaleRecord(
+      localSaleId: 'pending', clientTransactionId: 'pending',
+      provisionalInvoiceRef: 'pending', createdAt: DateTime(2026),
+      payload: const {'location_id': 48},
+    );
+    final raw = jsonEncode([row.toJson()]);
+    await prefs.setString(key,raw);
+    final context = OfflinePosContext(id:'van',locationId:'48',cashRegisterId:'12',
+      businessId:'3',userId:'3',authorizedUntil:DateTime.now().add(const Duration(days:1)));
+    final stored = OfflinePosState(context:context, catalog: const OfflineCatalog());
+    expect(stored.isMoyasirVan1,isTrue);
+    expect(stored.copyWith(context:OfflinePosContext(id:'other',locationId:'48',
+      cashRegisterId:'12',businessId:'70',userId:'3',authorizedUntil:context.authorizedUntil)).isMoyasirVan1,isFalse);
+    await OfflinePosStorage().save(stored,persistQueue:false);
+    final auth = container.read(authControllerProvider.notifier) as _FakeAuthController;
+    auth.van1 = true;
+    await container.read(offlinePosControllerProvider.future);
+    const product = Product(id:'6580',variationId:'6580',name:'Card',sku:'card',barcode:'',categoryId:'',purchasePrice:0,sellingPrice:100,stock:1,minimumStock:0);
+    expect(stored.hasPreparedProduct(product),isFalse);
+    expect(stored.copyWith(catalog:const OfflineCatalog(products:[product])).hasPreparedProduct(product),isTrue);
+    await expectLater(container.read(offlinePosControllerProvider.notifier).queueKitchenOrder(
+      locationId:'48',customer:const Customer(id:'1',name:'Walk-in',phone:''),lines:[CartLine(product:product)],
+      clientTransactionId:'new',saleNote:'',status:'final'),throwsA(isA<ApiException>().having((e)=>e.message,'reason',contains('VAN1'))));
+    expect(prefs.getString(key),raw);
+    expect(api.syncCalls,0);
+  });
 
+  test('a late sync result cannot replace the next account view', () async {
+    final api = _OfflineApi();
+    final container = _container(api);
+    addTearDown(container.dispose);
+    await container.read(offlinePosControllerProvider.future);
+    final ctrl = container.read(offlinePosControllerProvider.notifier);
+    await ctrl.prepare(locationId: '1', cashRegisterId: '12');
+    final store = container.read(appStoreProvider.notifier);
+    store.addToCart(container.read(appStoreProvider).products.single);
+    await ctrl.queueCurrentSale(paymentMethod: 'card');
+    api.duringSync = () async {
+      (container.read(authControllerProvider.notifier) as _FakeAuthController).changeAccount();
+      await container.read(offlinePosControllerProvider.future);
+    };
+    await ctrl.syncNow();
+    expect(container.read(offlinePosControllerProvider).requireValue.queue, isEmpty);
+    final saved = (await OfflinePosStorage().load()).queue.single;
+    expect(saved.ownerBusinessId, '7');
+    expect(saved.ownerUserId, '3');
+    expect(saved.status, 'synchronized');
+    expect(api.sent.single.containsKey('owner_user_id'), isFalse);
+  });
+
+  test('sync and ticket dismissal cannot cross account or location boundaries', () async {
+    final api = _OfflineApi();
+    final container = _container(api);
+    addTearDown(container.dispose);
+    await container.read(offlinePosControllerProvider.future);
+    final controller = container.read(offlinePosControllerProvider.notifier);
+    Map<String, dynamic> row(String id,int? location,{String? owner,String? cashier,bool ticket=false}) =>
+      OfflineSaleRecord(
+        localSaleId:id,clientTransactionId:ticket?'ticket':'same',
+        provisionalInvoiceRef:id,createdAt:DateTime(2026),
+        ownerBusinessId:owner,ownerUserId:cashier,
+        status:ticket?'print_pending':'pending',
+        serverId:ticket?'42':null,
+        payload:ticket?{'_kind':'kitchen','sell':{'location_id':location}}:
+            {'client_transaction_id':'same','location_id':location},
+      ).toJson();
+    final rows=[
+      row('retail',1),row('ticket1',1,ticket:true),
+      row('otherLocation',2),row('otherTicket',2,ticket:true),
+      row('otherBusiness',1,owner:'8'),row('otherCashier',1,cashier:'9'),
+      row('unknown',null),
+    ];
+    final prefs=await SharedPreferences.getInstance();
+    const key='offline_pos_queue_v1';
+    await prefs.setString(key,jsonEncode(rows));
+    await controller.prepare(locationId:'1',cashRegisterId:'12');
+    final active=container.read(offlinePosControllerProvider).requireValue;
+    expect(active.awaitingSyncCount,1);
+    expect(active.kitchenPrintCount,1);
+    await controller.syncNow();
+    expect(api.sent.single,rows.first['payload']);
+    await controller.dismissSyncedKitchenTickets({'ticket'});
+    final saved=jsonDecode(prefs.getString(key)!) as List;
+    expect(saved.length,rows.length);
+    expect(saved.skip(2).toList(),rows.skip(2).toList());
+    expect(saved[0]['status'],'synchronized');
+    expect(saved[1]['status'],'synchronized');
+    final auth=container.read(authControllerProvider.notifier) as _FakeAuthController;
+    auth.changeAccount();
+    final changed=await container.read(offlinePosControllerProvider.future);
+    expect(changed.queue,isEmpty);
+    expect(changed.ready,isFalse);
+    await controller.syncNow();
+    expect(api.syncCalls,1);
+  });
 
   test(
     'dismisses only confirmed kitchen print requests and persists the queue',
@@ -183,18 +304,21 @@ void main() {
             clientTransactionId: id,
             provisionalInvoiceRef: id,
             createdAt: DateTime(2026),
-            payload: const {'_kind': 'kitchen'},
+            payload: const {'_kind': 'kitchen', 'sell': {'location_id': 1}},
             status: status,
             message: 'Previous attempt failed',
             serverId: serverId,
           );
 
       final storage = OfflinePosStorage();
-      await storage.saveQueue([
+      await storage.save(OfflinePosState(
+        context: OfflinePosContext(id: 'context-1', businessId: '7', userId: '3',
+          locationId: '1', cashRegisterId: '12', authorizedUntil: DateTime.now().add(const Duration(days: 1))),
+        queue: [
         order('confirmed', 'print_pending', serverId: '123'),
         order('unsynced', 'temp_retry'),
         order('legacy', 'print_pending'),
-      ]);
+      ]));
       final container = _container(_OfflineApi());
       addTearDown(container.dispose);
       await container.read(offlinePosControllerProvider.future);

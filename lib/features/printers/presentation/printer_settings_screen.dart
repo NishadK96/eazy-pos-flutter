@@ -194,7 +194,7 @@ class PrinterSettingsScreen extends ConsumerWidget {
                         },
                       ),
                       const SizedBox(height: 14),
-                      const _InvoiceDesignsPanel(),
+                      const _InvoiceDesignsPanel(key: ValueKey('offline-layouts')),
                       const SizedBox(height: 14),
                       _InvoicePrintRoutesPanel(
                         catalog: layoutState.asData?.value,
@@ -333,155 +333,170 @@ class _ErpInvoiceLayoutsPanel extends StatelessWidget {
   final ValueChanged<ErpInvoiceLayout> onAssign;
 
   @override
-  Widget build(BuildContext context) => Surface(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const CircleAvatar(
+  Widget build(BuildContext context) {
+    final catalog = state.asData?.value;
+    final selected = catalog?.layouts
+        .where((layout) => layout.id == catalog.currentLayoutId)
+        .firstOrNull;
+    return Surface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const CircleAvatar(
               backgroundColor: Color(0xFFEAF6F2),
               child: Icon(Icons.cloud_done_outlined, color: AppColors.primary),
             ),
-            const SizedBox(width: 12),
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Official invoice layout',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-                  ),
-                  Text(
-                    'Managed in EazyERP. This layout and its paper format are used for synchronized sales and reprints at this location.',
-                    style: TextStyle(color: AppColors.muted),
-                  ),
-                ],
-              ),
+            title: Text(
+              context.tr('Official invoice layout'),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
             ),
-            IconButton.outlined(
+            subtitle: Text(
+              selected == null
+                  ? context.tr('Managed in EazyERP. This layout and its paper format are used for synchronized sales and reprints at this location.')
+                  : '${context.tr('Default')}: ${selected.name}',
+              style: const TextStyle(color: AppColors.muted),
+            ),
+            trailing: IconButton.outlined(
               tooltip: context.tr('Reload ERP layouts'),
               onPressed: state.isLoading ? null : onRefresh,
               icon: const Icon(Icons.refresh),
             ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        if (locations.isNotEmpty)
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              SizedBox(
-                width: 280,
-                child: DropdownButtonFormField<String>(
-                  key: ValueKey(state.asData?.value?.locationId),
-                  initialValue:
-                      state.asData?.value?.locationId ?? locations.first.id,
-                  decoration: InputDecoration(
-                    labelText: context.tr('Business location'),
-                  ),
-                  items: locations
-                      .map(
-                        (location) => DropdownMenuItem(
-                          value: location.id,
-                          child: Text(location.name),
-                        ),
-                      )
-                      .toList(growable: false),
-                  onChanged: state.isLoading
-                      ? null
-                      : (value) {
-                          if (value != null) onLocationChanged(value);
-                        },
-                ),
-              ),
-              SizedBox(
-                width: 220,
-                child: DropdownButtonFormField<String>(
-                  key: ValueKey(state.asData?.value?.documentType),
-                  initialValue: state.asData?.value?.documentType ?? 'pos',
-                  decoration: InputDecoration(
-                    labelText: context.tr('Document type'),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'pos', child: Text('POS sale')),
-                    DropdownMenuItem(
-                      value: 'direct_sale',
-                      child: Text('Direct sale'),
+          ),
+          const SizedBox(height: 16),
+          if (locations.isNotEmpty)
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                SizedBox(
+                  width: 380,
+                  child: DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    key: ValueKey(state.asData?.value?.locationId),
+                    initialValue:
+                        state.asData?.value?.locationId ?? locations.first.id,
+                    decoration: InputDecoration(
+                      labelText: context.tr('Business location'),
                     ),
-                  ],
-                  onChanged: state.isLoading
-                      ? null
-                      : (value) {
-                          if (value != null) onDocumentTypeChanged(value);
-                        },
+                    items: locations
+                        .map(
+                          (location) => DropdownMenuItem(
+                            value: location.id,
+                            child: Tooltip(
+                              message: location.name,
+                              child: Text(location.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: state.isLoading
+                        ? null
+                        : (value) {
+                            if (value != null) onLocationChanged(value);
+                          },
+                  ),
                 ),
+                SizedBox(
+                  width: 220,
+                  child: DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    key: ValueKey(state.asData?.value?.documentType),
+                    initialValue: state.asData?.value?.documentType ?? 'pos',
+                    decoration: InputDecoration(
+                      labelText: context.tr('Document type'),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'pos', child: Text('POS sale')),
+                      DropdownMenuItem(
+                        value: 'direct_sale',
+                        child: Text('Direct sale'),
+                      ),
+                    ],
+                    onChanged: state.isLoading
+                        ? null
+                        : (value) {
+                            if (value != null) onDocumentTypeChanged(value);
+                          },
+                  ),
+                ),
+              ],
+            ),
+          const SizedBox(height: 14),
+          ExpansionTile(
+            key: const ValueKey('erp-layouts-toggle'),
+            tilePadding: EdgeInsets.zero,
+            shape: const Border(),
+            collapsedShape: const Border(),
+            title: Text(Localizations.localeOf(context).languageCode == 'ar'
+                ? 'عرض قوالب الفواتير'
+                : 'Browse invoice layouts'),
+            children: [
+              state.when(
+                loading: () => const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 28),
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+                error: (error, _) => Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF2F2),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFF1C7C7)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.cloud_off_outlined, color: Color(0xFFC94B4B)),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(error.toString())),
+                      TextButton(onPressed: onRefresh, child: const Text('Retry')),
+                    ],
+                  ),
+                ),
+                data: (catalog) {
+                  if (catalog == null || catalog.layouts.isEmpty) {
+                    return const EmptyState(
+                      'No ERP invoice layouts are available for this location.',
+                    );
+                  }
+                  return LayoutBuilder(
+                    builder: (_, constraints) {
+                      final columns = constraints.maxWidth >= 980
+                          ? 3
+                          : constraints.maxWidth >= 640
+                          ? 2
+                          : 1;
+                      final width =
+                          (constraints.maxWidth - (columns - 1) * 12) / columns;
+                      return Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: catalog.layouts
+                            .map(
+                              (layout) => SizedBox(
+                                width: width,
+                                child: _ErpLayoutCard(
+                                  layout: layout,
+                                  selected: layout.id == catalog.currentLayoutId,
+                                  onPreview: () => onPreview(layout),
+                                  onAssign: () => onAssign(layout),
+                                ),
+                              ),
+                            )
+                            .toList(growable: false),
+                      );
+                    },
+                  );
+                },
               ),
             ],
           ),
-        const SizedBox(height: 14),
-        state.when(
-          loading: () => const Padding(
-            padding: EdgeInsets.symmetric(vertical: 28),
-            child: Center(child: CircularProgressIndicator()),
-          ),
-          error: (error, _) => Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFF2F2),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFF1C7C7)),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.cloud_off_outlined, color: Color(0xFFC94B4B)),
-                const SizedBox(width: 10),
-                Expanded(child: Text(error.toString())),
-                TextButton(onPressed: onRefresh, child: const Text('Retry')),
-              ],
-            ),
-          ),
-          data: (catalog) {
-            if (catalog == null || catalog.layouts.isEmpty) {
-              return const EmptyState(
-                'No ERP invoice layouts are available for this location.',
-              );
-            }
-            return LayoutBuilder(
-              builder: (_, constraints) {
-                final columns = constraints.maxWidth >= 980
-                    ? 3
-                    : constraints.maxWidth >= 640
-                    ? 2
-                    : 1;
-                final width =
-                    (constraints.maxWidth - (columns - 1) * 12) / columns;
-                return Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: catalog.layouts
-                      .map(
-                        (layout) => SizedBox(
-                          width: width,
-                          child: _ErpLayoutCard(
-                            layout: layout,
-                            selected: layout.id == catalog.currentLayoutId,
-                            onPreview: () => onPreview(layout),
-                            onAssign: () => onAssign(layout),
-                          ),
-                        ),
-                      )
-                      .toList(growable: false),
-                );
-              },
-            );
-          },
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 class _InvoicePrintRoutesPanel extends StatelessWidget {
@@ -826,7 +841,7 @@ class _InvoicePrintRouteCard extends StatelessWidget {
 }
 
 class _InvoiceDesignsPanel extends ConsumerStatefulWidget {
-  const _InvoiceDesignsPanel();
+  const _InvoiceDesignsPanel({super.key});
 
   @override
   ConsumerState<_InvoiceDesignsPanel> createState() =>
@@ -834,7 +849,7 @@ class _InvoiceDesignsPanel extends ConsumerStatefulWidget {
 }
 
 class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
-  bool _expanded = true;
+  bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
@@ -870,6 +885,11 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
         break;
       }
     }
+    final selectedName = cached?.$1
+            .where((layout) => layout.id == cached.$2)
+            .firstOrNull
+            ?.name ??
+        selectedPreset?.name;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Padding(
@@ -912,7 +932,9 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'All ${OfflineTemplateCatalog.presets.length} bundled templates are available without an internet connection.',
+                            !_expanded && selectedName != null
+                                ? '${context.tr('Default')}: ${context.tr(selectedName)}'
+                                : 'All ${OfflineTemplateCatalog.presets.length} bundled templates are available without an internet connection.',
                             style: const TextStyle(
                               color: AppColors.muted,
                               fontSize: 13,
@@ -921,30 +943,6 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                         ],
                       ),
                     ),
-                    if (!_expanded && selectedPreset != null) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        constraints: const BoxConstraints(maxWidth: 260),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE9F5F1),
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                        child: Text(
-                          '${context.tr('Default')}: ${context.tr(selectedPreset.name)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppColors.primary,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
                     const SizedBox(width: 8),
                     Icon(
                       _expanded
@@ -956,7 +954,7 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                 ),
               ),
             ),
-            if (_expanded && locationId != null)
+            if (locationId != null)
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton.icon(
@@ -976,14 +974,14 @@ class _InvoiceDesignsPanelState extends ConsumerState<_InvoiceDesignsPanel> {
                   },
                 ),
               ),
-            if (_expanded && cachedState?.asData?.value.$1.isEmpty == true)
+            if (cachedState?.asData?.value.$1.isEmpty == true)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
                 child: Text(
                   'No ERP layouts are cached for this location. Prepare offline mode while connected to download them, or choose a bundled template below.',
                 ),
               ),
-            if (_expanded && locationId != null && cached != null && cached.$1.isNotEmpty)
+            if (locationId != null && cached != null && cached.$1.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 child: DropdownButtonFormField<String>(

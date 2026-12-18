@@ -68,7 +68,7 @@ void main() {
           clientTransactionId: '4d2f6b17-4e4b-4f2d-9a1d-0aa1d7a5a001',
           provisionalInvoiceRef: 'OFF-000001',
           createdAt: DateTime(2026, 8, 27),
-          payload: const {'document_type': 'sale'},
+          payload: const {'document_type': 'sale', 'location_id': 1},
         ),
       ],
     );

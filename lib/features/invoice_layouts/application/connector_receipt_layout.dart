@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:barcode/barcode.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show SizedBox, WidgetSpan;
@@ -16,14 +17,14 @@ class ConnectorReceiptLayout {
     : _spec = _object(_receipt['local_render']),
       _phaseOneQr = null,
       _useSimplifiedHeading = false,
-      anasWindows = false,
+      anasThermal = false,
       _offlineLogo = null;
 
   ConnectorReceiptLayout.provisional(
     Map<String, dynamic> spec, {
     String? phaseOneQr,
     bool useSimplifiedHeading = false,
-    this.anasWindows = false,
+    this.anasThermal = false,
     Uint8List? offlineLogo,
   }) : _receipt = const {},
        _spec = spec,
@@ -63,7 +64,7 @@ class ConnectorReceiptLayout {
 
   final String? _phaseOneQr;
   final bool _useSimplifiedHeading;
-  final bool anasWindows;
+  final bool anasThermal;
   void Function(String)? onProductStyle;
   final Uint8List? _offlineLogo;
   final _Json _receipt;
@@ -172,7 +173,7 @@ class ConnectorReceiptLayout {
       final original = _edges(paper['margins_mm']);
       // Match the POS80ENG printable area before laying out text, so the
       // driver never needs to shrink a finished bitmap to clear the right edge.
-      final margins = anasWindows
+      final margins = anasThermal && defaultTargetPlatform == TargetPlatform.windows
           ? pw.EdgeInsets.fromLTRB(
               _pt(2.5), original.top, _pt(9.5), original.bottom,
             )
@@ -377,7 +378,7 @@ class ConnectorReceiptLayout {
       case 'separator':
         final specifiedThickness = _pt(node['thickness_mm']);
         final thickness = _thermalOfflineFinish
-            ? math.max(specifiedThickness, _pt(anasWindows ? 0.32 : 0.22))
+            ? math.max(specifiedThickness, _pt(anasThermal ? 0.32 : 0.22))
             : specifiedThickness;
         content = pw.SizedBox(
           width: inner,
@@ -566,10 +567,10 @@ class ConnectorReceiptLayout {
   Future<pw.Widget> _text(_Json node, double width, _Json scope) async {
     final requestedSize = _mm(node['size_pt'] ?? _typography['base_size_pt']);
     final tokens = _objects(node['content']).toList(growable: false);
-    final anasProductName = anasWindows &&
+    final anasProductName = anasThermal &&
         tokens.length == 1 &&
         tokens.single['value'] == 'item.name';
-    final anasDetail = anasWindows && tokens.any((token) =>
+    final anasDetail = anasThermal && tokens.any((token) =>
         const {'item.quantity', 'totals.vat_label', 'tender.label', 'charge.label'}
             .contains(token['value']) ||
         const {
@@ -596,7 +597,7 @@ class ConnectorReceiptLayout {
         tokens.any((token) {
           final path = token['value']?.toString() ?? '';
           final literal = token['literal']?.toString() ?? '';
-          return (anasWindows &&
+          return (anasThermal &&
                   (path.startsWith('header.') ||
                       path.startsWith('meta.') ||
                       path.startsWith('customer.'))) ||
@@ -685,7 +686,7 @@ class ConnectorReceiptLayout {
                 // Each pinned font file is registered as its own family.
                 // Avoid synthetic bold on top of the actual bold face.
                 fontWeight: bold && !anasProductName && !anasDetail &&
-                    (anasWindows || !_thermalOfflineFinish)
+                    (anasThermal || !_thermalOfflineFinish)
                     ? FontWeight.bold
                     : FontWeight.normal,
                 fontFeatures: _thermalOfflineFinish && numeric
@@ -785,13 +786,13 @@ class ConnectorReceiptLayout {
       painter.layout(minWidth: width, maxWidth: width);
       if (painter.height <= 0) return pw.SizedBox();
       final recorder = ui.PictureRecorder();
-      final scale = anasWindows ? 5.0 : 3.0;
+      final scale = anasThermal ? 5.0 : 3.0;
       final canvas = Canvas(recorder)..scale(scale);
       painter.paint(canvas, Offset.zero);
       if (anasProductName) {
         onProductStyle?.call('item.name ${pointSize}pt native bold single pass');
         onProductStyle = null;
-      } else if (anasWindows && !anasDetail) {
+      } else if (anasThermal && !anasDetail) {
         painter.paint(canvas, const Offset(0.18, 0));
       }
       final boxes = painter.inlinePlaceholderBoxes ?? [];
