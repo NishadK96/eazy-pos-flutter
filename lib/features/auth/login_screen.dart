@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' hide Text;
+import 'package:flutter/services.dart';
 import 'package:eazy_pos/shared/widgets/localized_text.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,6 +11,16 @@ import '../../core/theme/app_theme.dart';
 import '../app_update/presentation/windows_update_gate.dart';
 import 'auth_controller.dart';
 import 'remembered_login_storage.dart';
+
+bool canRepairSignIn(String? deviceDiagnostic) =>
+    !kIsWeb &&
+    defaultTargetPlatform == TargetPlatform.android &&
+    const {
+      'DEVICE-IDENTITY-PLATFORM',
+      'DEVICE-IDENTITY-ANDROID-DECRYPT',
+      'DEVICE-IDENTITY-ANDROID-READ',
+      'DEVICE-IDENTITY-ANDROID-WRITE',
+    }.contains(deviceDiagnostic);
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -26,6 +37,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool submitting = false;
   bool deviceBusinessMismatch = false;
   String? error;
+  String? deviceDiagnostic;
   final email = TextEditingController();
   final password = TextEditingController();
 
@@ -65,6 +77,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
     setState(() {
       error = null;
+      deviceDiagnostic = null;
       deviceBusinessMismatch = false;
       submitting = true;
     });
@@ -84,6 +97,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             ? message
             : '$message\nDiagnostic code: $diagnosticCode';
         deviceBusinessMismatch = _isDeviceBusinessMismatch(result);
+        if (diagnosticCode?.startsWith('DEVICE-IDENTITY-') == true) {
+          deviceDiagnostic = diagnosticCode;
+        }
       });
     } finally {
       if (mounted) setState(() => submitting = false);
@@ -95,6 +111,116 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         'saved accounts on this device must belong to the same business',
       ) ==
       true;
+
+  Future<void> _copyDeviceDiagnostic() async {
+    final code = deviceDiagnostic;
+    if (code == null) return;
+    await Clipboard.setData(ClipboardData(text: 'Eazy POS sign-in • $code'));
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(context.tr('Diagnostic copied.'))));
+    }
+  }
+
+  bool get _canRepairIdentity => canRepairSignIn(deviceDiagnostic);
+
+  Future<bool> _confirmRebuild() async {
+    if (!mounted) return false;
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(context.tr('Rebuild sign-in storage?')),
+            content: Text(
+              context.tr(
+                'The first repair failed. Rebuilding removes all saved sign-ins and offline credentials on this device. Queued sales stay on the device. You will need to sign in online again.',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(context.tr('Cancel')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(context.tr('Rebuild sign-in storage')),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> _repairAndRetry() async {
+    if (resettingDevice || submitting || !_canRepairIdentity) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(context.tr('Repair sign-in?')),
+        content: Text(
+          context.tr(
+            'This creates a new sign-in identity. If secure storage needs to be rebuilt, saved sign-ins will be removed. Queued sales stay on this device.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(context.tr('Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(context.tr('Repair sign-in')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => resettingDevice = true);
+    try {
+      final reopenRequired = await ref
+          .read(authControllerProvider.notifier)
+          .repairAndroidSignInIdentity(confirmRebuild: _confirmRebuild);
+      if (!mounted) return;
+      if (reopenRequired == null) return;
+      if (reopenRequired) {
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) => PopScope(
+            canPop: false,
+            child: AlertDialog(
+              title: Text(context.tr('Reopen Eazy POS')),
+              content: Text(
+                context.tr(
+                  'Sign-in storage was rebuilt. Close and reopen Eazy POS, then sign in with your usual account.',
+                ),
+              ),
+              actions: [
+                FilledButton(
+                  onPressed: () => SystemNavigator.pop(),
+                  child: Text(context.tr('Close app')),
+                ),
+              ],
+            ),
+          ),
+        );
+        return;
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          deviceDiagnostic = 'DEVICE-IDENTITY-ANDROID-REPAIR-FAILED';
+          error = context.tr(
+            'Sign-in repair failed. Copy the diagnostic for support.',
+          );
+        });
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => resettingDevice = false);
+    }
+    if (mounted) await _submit();
+  }
 
   Future<void> _resetDeviceAndRetry() async {
     if (resettingDevice || ref.read(authControllerProvider).isLoading) return;
@@ -267,6 +393,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     onObscureChanged: () => setState(() => obscure = !obscure),
     onSubmit: _submit,
     onResetDevice: _resetDeviceAndRetry,
+    onCopyDiagnostic: deviceDiagnostic == null ? null : _copyDeviceDiagnostic,
+    onRepairIdentity: _canRepairIdentity ? _repairAndRetry : null,
   );
 }
 
@@ -461,6 +589,8 @@ class _LoginForm extends ConsumerWidget {
     required this.onObscureChanged,
     required this.onSubmit,
     required this.onResetDevice,
+    required this.onCopyDiagnostic,
+    required this.onRepairIdentity,
   });
 
   final TextEditingController email;
@@ -475,6 +605,8 @@ class _LoginForm extends ConsumerWidget {
   final VoidCallback onObscureChanged;
   final Future<void> Function() onSubmit;
   final Future<void> Function() onResetDevice;
+  final VoidCallback? onCopyDiagnostic;
+  final VoidCallback? onRepairIdentity;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -675,6 +807,22 @@ class _LoginForm extends ConsumerWidget {
                 ),
               ),
             ),
+            if (onCopyDiagnostic != null || onRepairIdentity != null)
+              Wrap(
+                spacing: 8,
+                children: [
+                  if (onCopyDiagnostic != null)
+                    TextButton(
+                      onPressed: loading ? null : onCopyDiagnostic,
+                      child: Text(context.tr('Copy diagnostic')),
+                    ),
+                  if (onRepairIdentity != null)
+                    OutlinedButton(
+                      onPressed: loading ? null : onRepairIdentity,
+                      child: Text(context.tr('Repair sign-in')),
+                    ),
+                ],
+              ),
             if (showDeviceReset) ...[
               const SizedBox(height: 8),
               OutlinedButton.icon(
