@@ -483,6 +483,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   String _keypadInput = '';
   String _keypadMode = 'qty';
   bool _showMobileOrder = false;
+  static const _separateItemsPreference = 'kitchen_pos_separate_items';
+  bool _separateItems = false;
   _KitchenLayout _layout = _KitchenLayout.modern;
   _KitchenCardSize _cardSize = _KitchenCardSize.standard;
   bool get _modernLayout => _layout != _KitchenLayout.classic;
@@ -514,6 +516,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     if (!mounted) return;
     final cardSizeName = preferences.getString(_cardSizePreference);
     setState(() {
+      _separateItems = preferences.getBool(_separateItemsPreference) ?? false;
       _cardSize = _KitchenCardSize.values.firstWhere(
         (size) => size.name == cardSizeName,
         orElse: () => _KitchenCardSize.standard,
@@ -524,6 +527,13 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           ? _KitchenLayout.classic
           : _KitchenLayout.modern;
     });
+  }
+
+  Future<void> _setSeparateItems(bool enabled) async {
+    final preferences = await SharedPreferences.getInstance();
+    if (await preferences.setBool(_separateItemsPreference, enabled)) {
+      if (mounted) setState(() => _separateItems = enabled);
+    }
   }
 
   Future<void> _selectCardSize(_KitchenCardSize size) async {
@@ -726,45 +736,73 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
 
   Future<void> _add(Product product) async {
     if (_orderLocked) return;
-    final modifiers = await selectProductModifiers(
+    final selection = await configureProductModifiers(
       context,
       product,
       light: _lightLayout,
+      quantity: _addQuantity.toDouble(),
     );
-    if (modifiers == null || !mounted || _orderLocked) return;
+    if (selection == null || !mounted || _orderLocked) return;
+    final modifiers = selection.modifiers;
     final newLine = CartLine(
       product: product,
-      quantity: _addQuantity.toDouble(),
+      quantity: selection.quantity,
+      itemNote: selection.note,
       modifiers: modifiers,
       // A configured product added from the catalog is a distinct order line.
       // This lets the cashier add the same product again with its own choices.
       instanceId: modifiers.isEmpty ? null : _newLineInstanceId(product.id),
     );
-    final lineId = newLine.lineId;
     setState(() {
-      final old = _lines[lineId];
-      _lines[lineId] = old == null
-          ? newLine
-          : old.copyWith(quantity: old.quantity + _addQuantity);
+      final mergeTarget =
+          !_separateItems && modifiers.isEmpty && selection.note.isEmpty
+          ? _lines.values
+                .where(
+                  (line) =>
+                      line.product.id == product.id &&
+                      line.modifiers.isEmpty &&
+                      line.itemNote.trim().isEmpty,
+                )
+                .firstOrNull
+          : null;
+      if (mergeTarget != null) {
+        _lines[mergeTarget.lineId] = mergeTarget.copyWith(
+          quantity: mergeTarget.quantity + newLine.quantity,
+        );
+        return;
+      }
+      final line = _lines.containsKey(newLine.lineId)
+          ? newLine.copyWith(instanceId: _newLineInstanceId(product.id))
+          : newLine;
+      _lines[line.lineId] = line;
     });
-    _focus.requestFocus();
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      _focus.requestFocus();
+    }
   }
 
   Future<void> _editModifiers(CartLine line) async {
     if (_orderLocked) return;
-    final modifiers = await selectProductModifiers(
+    final selection = await configureProductModifiers(
       context,
       line.product,
       initialModifiers: line.modifiers,
       confirmLabel: 'Update item',
+      quantity: line.quantity,
+      note: line.itemNote,
       light: _lightLayout,
     );
-    if (modifiers == null || !mounted || _orderLocked) return;
-    final updated = line.copyWith(
-      modifiers: modifiers,
+    if (selection == null || !mounted || _orderLocked) return;
+    final edited = line.copyWith(
+      modifiers: selection.modifiers,
+      quantity: selection.quantity,
+      itemNote: selection.note,
       // Editing from the cart must keep this item independent rather than
       // merging it into another line that happens to share the same choices.
       instanceId: line.instanceId ?? _newLineInstanceId(line.product.id),
+    );
+    final updated = edited.copyWith(
+      discount: edited.discount.clamp(0, edited.subtotal),
     );
     setState(() {
       _lines.remove(line.lineId);
@@ -1502,6 +1540,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _editGrossDiscount() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     var text = (_grossDiscount / 100).toStringAsFixed(2);
     final amount = await showDialog<int>(
       context: context,
@@ -1543,6 +1584,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _editItemNote(CartLine line) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     final controller = TextEditingController(text: line.itemNote);
     final note = await showDialog<String>(
       context: context,
@@ -1562,7 +1606,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            onPressed: () {
+              FocusManager.instance.primaryFocus?.unfocus();
+              Navigator.pop(dialogContext, controller.text);
+            },
             child: const Text('Save'),
           ),
         ],
@@ -1577,6 +1624,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _editLinePrice(CartLine line) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     final controller = TextEditingController(
       text: (line.unitPrice / 100).toStringAsFixed(2),
     );
@@ -1584,12 +1634,14 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     final amount = await showDialog<int>(
       context: context,
       builder: (dialogContext) {
+        void close([int? result]) {
+          FocusManager.instance.primaryFocus?.unfocus();
+          Navigator.pop(dialogContext, result);
+        }
+
         void apply() {
           if (!formKey.currentState!.validate()) return;
-          Navigator.pop(
-            dialogContext,
-            (double.parse(controller.text.trim()) * 100).round(),
-          );
+          close((double.parse(controller.text.trim()) * 100).round());
         }
 
         return AlertDialog(
@@ -1618,13 +1670,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             ),
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
+            TextButton(onPressed: close, child: const Text('Cancel')),
             if (line.unitPriceOverride != null)
               TextButton(
-                onPressed: () => Navigator.pop(dialogContext, -1),
+                onPressed: () => close(-1),
                 child: const Text('Use default price'),
               ),
             FilledButton(onPressed: apply, child: const Text('Apply')),
@@ -2935,13 +2984,19 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           ),
         ),
         if (inlineControls) ...[controls, const SizedBox(width: 10)],
-        PopupMenuButton<_KitchenLayout>(
+        PopupMenuButton<Object>(
           key: const ValueKey('kitchen-layout-switcher'),
-          tooltip: 'Kitchen POS layout',
+          tooltip: 'Kitchen POS options',
           initialValue: _layout,
-          onSelected: (value) => unawaited(_selectLayout(value)),
-          itemBuilder: (_) => const [
-            PopupMenuItem(
+          onSelected: (value) {
+            if (value is _KitchenLayout) {
+              unawaited(_selectLayout(value));
+            } else if (value is bool) {
+              unawaited(_setSeparateItems(value));
+            }
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem(
               value: _KitchenLayout.modern,
               child: ListTile(
                 dense: true,
@@ -2949,7 +3004,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
                 title: Text('Modern layout'),
               ),
             ),
-            PopupMenuItem(
+            const PopupMenuItem(
               value: _KitchenLayout.light,
               child: ListTile(
                 dense: true,
@@ -2957,13 +3012,19 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
                 title: Text('Light layout'),
               ),
             ),
-            PopupMenuItem(
+            const PopupMenuItem(
               value: _KitchenLayout.classic,
               child: ListTile(
                 dense: true,
                 leading: Icon(Icons.view_sidebar_outlined),
                 title: Text('Classic layout'),
               ),
+            ),
+            const PopupMenuDivider(),
+            CheckedPopupMenuItem(
+              value: !_separateItems,
+              checked: _separateItems,
+              child: const Text('Add each tap as a separate item'),
             ),
           ],
           icon: Icon(switch (_layout) {
@@ -3626,6 +3687,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _editAddQuantity() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     var entered = '$_addQuantity';
     final quantity = await showDialog<int>(
       context: context,
@@ -4784,6 +4848,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _editNote() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     final controller = TextEditingController(text: _note);
     final note = await showDialog<String>(
       context: context,
@@ -5416,7 +5483,7 @@ class _KitchenCustomerDialogState extends State<_KitchenCustomerDialog> {
               padding: const EdgeInsets.all(16),
               child: TextField(
                 controller: _search,
-                autofocus: true,
+                autofocus: defaultTargetPlatform != TargetPlatform.android,
                 onChanged: (value) => setState(() => _query = value),
                 decoration: InputDecoration(
                   hintText: 'Search name, business, phone or email',

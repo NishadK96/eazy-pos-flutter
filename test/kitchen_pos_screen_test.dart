@@ -108,8 +108,10 @@ void main() {
       find.widgetWithText(TextField, 'Preparation instructions for this item'),
       'No ice',
     );
+    expect(tester.testTextInput.isVisible, isTrue);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
     expect(find.text('Edit note'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('kitchen-layout-switcher')));
@@ -145,12 +147,53 @@ void main() {
           .minorUnits,
       1000,
     );
+    await tester.tap(productCard);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(find.text('2 items'), findsOneWidget);
+    expect(find.text('No ice'), findsOneWidget);
+    expect(find.text('Add note'), findsOneWidget);
+
+    await tester.tap(productCard);
+    await tester.pumpAndSettle();
+    expect(find.text('2 items'), findsOneWidget);
+    expect(
+      tester
+          .widget<RiyalAmount>(
+            find.byKey(const ValueKey('kitchen-order-total')),
+          )
+          .minorUnits,
+      3000,
+    );
     expect(
       (await SharedPreferences.getInstance()).getBool(
         'kitchen_pos_modern_layout',
       ),
       isFalse,
     );
+    Future<void> toggleSeparateItems() async {
+      await tester.tap(find.byKey(const ValueKey('kitchen-layout-switcher')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.ancestor(
+          of: find.text('Add each tap as a separate item'),
+          matching: find.byType(CheckedPopupMenuItem<Object>),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await toggleSeparateItems();
+    await tester.tap(productCard);
+    await tester.pumpAndSettle();
+    await tester.tap(productCard);
+    await tester.pumpAndSettle();
+    expect(find.text('4 items'), findsOneWidget);
+
+    await toggleSeparateItems();
+    await tester.tap(productCard);
+    await tester.pumpAndSettle();
+    expect(find.text('4 items'), findsOneWidget);
     await (await SharedPreferences.getInstance()).setBool(
       'kitchen_pos_modern_layout',
       true,
@@ -217,7 +260,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      Future<void> addLargeTea() async {
+      Future<void> addLargeTea({bool withDetails = false}) async {
         await tester.tap(
           find.byKey(const ValueKey('kitchen-product-tea-with-size')),
         );
@@ -229,24 +272,64 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        if (withDetails) {
+          final increase = find.descendant(
+            of: find.byType(Dialog),
+            matching: find.byTooltip('Increase quantity'),
+          );
+          await tester.ensureVisible(increase);
+          await tester.tap(increase);
+          final note = find.widgetWithText(TextFormField, 'Item note');
+          await tester.ensureVisible(note);
+          await tester.enterText(note, 'Serve hot');
+          await tester.pumpAndSettle();
+        }
         await tester.tap(find.text('Add to order'));
         await tester.pumpAndSettle();
       }
 
+      await tester.showKeyboard(find.byType(TextField).first);
+      expect(tester.testTextInput.isVisible, isTrue);
       await addLargeTea();
-      await addLargeTea();
+      expect(tester.testTextInput.isVisible, isFalse);
+      await addLargeTea(withDetails: true);
+      expect(tester.testTextInput.isVisible, isFalse);
 
       expect(find.text('2 items'), findsOneWidget);
+      expect(find.text('Serve hot'), findsOneWidget);
+      final edit = find
+          .byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key as ValueKey<String>).value.startsWith(
+                  'kitchen-cart-add-modifiers-',
+                ),
+          )
+          .last;
+      await tester.ensureVisible(edit);
+      await tester.tap(edit);
+      await tester.pumpAndSettle();
+      final note = find.widgetWithText(TextFormField, 'Item note');
+      expect(tester.widget<TextFormField>(note).initialValue, 'Serve hot');
+      expect(
+        find.descendant(of: find.byType(Dialog), matching: find.text('2')),
+        findsOneWidget,
+      );
+      await tester.enterText(note, 'No sugar');
+      await tester.tap(find.text('Update item'));
+      await tester.pumpAndSettle();
+      expect(find.text('No sugar'), findsOneWidget);
       expect(
         tester
             .widget<RiyalAmount>(
               find.byKey(const ValueKey('kitchen-order-total')),
             )
             .minorUnits,
-        2400,
+        3600,
       );
       expect(tester.takeException(), isNull);
     },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
   );
 
   for (final size in [
@@ -444,45 +527,60 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('order line unit price can be edited', (tester) async {
-    tester.view.physicalSize = const Size(1168, 660);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    container
-        .read(appStoreProvider.notifier)
-        .replaceCatalog(
-          const [_tea],
-          [const Category(id: 'drinks', name: 'Beverages', icon: 'drink')],
-        );
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const MaterialApp(home: Scaffold(body: KitchenPosScreen())),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('kitchen-product-1')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('kitchen-edit-price-1')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey('kitchen-line-price-field')),
-      '12.50',
-    );
-    await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
-    await tester.pumpAndSettle();
-    expect(find.text('Custom price'), findsOneWidget);
-    expect(
-      tester
-          .widget<RiyalAmount>(
-            find.byKey(const ValueKey('kitchen-order-total')),
-          )
-          .minorUnits,
-      1250,
-    );
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'order line unit price can be edited',
+    (tester) async {
+      tester.view.physicalSize = const Size(1168, 660);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container
+          .read(appStoreProvider.notifier)
+          .replaceCatalog(
+            const [_tea],
+            [const Category(id: 'drinks', name: 'Beverages', icon: 'drink')],
+          );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: Scaffold(body: KitchenPosScreen())),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('kitchen-product-1')));
+      await tester.pumpAndSettle();
+      final editPrice = find.byKey(const ValueKey('kitchen-edit-price-1'));
+      final search = find.byType(TextField).first;
+      await tester.showKeyboard(search);
+      await tester.tap(editPrice);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('kitchen-line-price-field')),
+        '12.50',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(find.text('Custom price'), findsOneWidget);
+      expect(
+        tester
+            .widget<RiyalAmount>(
+              find.byKey(const ValueKey('kitchen-order-total')),
+            )
+            .minorUnits,
+        1250,
+      );
+      await tester.showKeyboard(search);
+      await tester.tap(editPrice);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
 }
