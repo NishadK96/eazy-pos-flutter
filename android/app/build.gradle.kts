@@ -31,6 +31,9 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+        }
         release {
             // Keep the existing signer for devices already running Eazy POS.
             signingConfig = signingConfigs.getByName("debug")

@@ -4,6 +4,7 @@ import '../data/eazyerp_cash_register_repository.dart';
 import '../domain/cash_register_entities.dart';
 import '../../settings/application/pos_operating_mode_controller.dart';
 import '../../../apis/api.dart';
+import '../../../core/network/api_provider.dart';
 
 final cashRegisterControllerProvider =
     AsyncNotifierProvider<CashRegisterController, CashRegister?>(
@@ -99,6 +100,27 @@ class CashRegisterController extends AsyncNotifier<CashRegister?> {
     return ref
         .read(cashRegisterRepositoryProvider)
         .summary(await _token(), register.id);
+  }
+
+  Future<({List<CashRegister> registers, int lastPage})> history(int page) =>
+      _readWithRefresh(
+        (token) => ref.read(apiProvider).cashRegisterHistory(token, page),
+      );
+
+  Future<CashRegisterSummary> historicalSummary(String id) => _readWithRefresh(
+    (token) => ref.read(cashRegisterRepositoryProvider).summary(token, id),
+  );
+
+  Future<T> _readWithRefresh<T>(Future<T> Function(String) read) async {
+    final token = await _token();
+    try {
+      return await read(token);
+    } on ApiException catch (error) {
+      if (error.statusCode != 401) rethrow;
+      return read(
+        await ref.read(authControllerProvider.notifier).refreshAccessToken(),
+      );
+    }
   }
 
   Future<CashRegisterSummary> close(Map<String, dynamic> payload) async {

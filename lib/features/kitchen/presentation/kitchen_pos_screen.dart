@@ -25,6 +25,7 @@ import '../../cash_register/presentation/cash_register_dialog.dart';
 import '../../invoice_layouts/presentation/invoice_layout_controller.dart';
 import '../domain/kitchen_entities.dart';
 import '../../pos/customer_display.dart';
+import '../../pos/last_cash_sale.dart';
 import '../../pos/rear_customer_display.dart';
 import '../application/anas_offline_kot.dart';
 import '../../printers/application/printer_document_service.dart';
@@ -702,7 +703,12 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   Future<void> _showCustomerOrder(Sale? sale) async {
     if (!mounted || sale == null) return;
     _rearDisplay.complete(sale, arabic: Localizations.localeOf(context).languageCode == 'ar');
-    await showCustomerDisplay(Navigator.of(context, rootNavigator: true), sale);
+    ref.read(lastCashSaleProvider.notifier).record(sale);
+    await showCustomerDisplay(
+      Navigator.of(context, rootNavigator: true),
+      sale,
+      offerCashChange: true,
+    );
   }
 
   @override

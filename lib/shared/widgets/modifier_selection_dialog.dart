@@ -312,10 +312,17 @@ class _ModifierSelectionDialogState extends State<_ModifierSelectionDialog> {
               _quantity == _quantity.round()
                   ? _quantity.round().toString()
                   : _quantity.toString(),
-              style: TextStyle(color: _text),
+              style: TextStyle(
+                color: _text,
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+              ),
             ),
             IconButton(
               tooltip: 'Increase quantity',
+              iconSize: 30,
+              constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+              visualDensity: VisualDensity.standard,
               onPressed: () => setState(() => _quantity++),
               color: _text,
               icon: const Icon(Icons.add_circle_outline),

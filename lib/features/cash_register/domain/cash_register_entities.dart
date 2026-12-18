@@ -41,6 +41,7 @@ class CashRegister {
     required this.createdAt,
     required this.transactions,
     this.closedAt,
+    this.closingNote = '',
   });
 
   factory CashRegister.fromJson(Map<String, dynamic> json) {
@@ -52,6 +53,7 @@ class CashRegister {
       status: '${json['status'] ?? 'open'}',
       createdAt: _asDate(json['created_at']) ?? DateTime.now(),
       closedAt: _asDate(json['closed_at']),
+      closingNote: json['closing_note']?.toString() ?? '',
       transactions: rawTransactions is List
           ? rawTransactions
                 .whereType<Map>()
@@ -70,6 +72,7 @@ class CashRegister {
   final String status;
   final DateTime createdAt;
   final DateTime? closedAt;
+  final String closingNote;
   final List<CashRegisterTransaction> transactions;
 
   double get openingCash => transactions

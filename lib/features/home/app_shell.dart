@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/platform/app_fullscreen.dart';
 import '../../shared/widgets/ui.dart';
 import '../cash_register/domain/cash_register_entities.dart';
 import '../cash_register/presentation/cash_register_controller.dart';
@@ -19,6 +20,7 @@ import '../settings/application/pos_operating_mode_controller.dart';
 import '../zatca/presentation/zatca_controller.dart';
 import '../zatca/domain/zatca_entities.dart';
 import '../pos/pos_screen.dart' show showPosCustomerSelector;
+import '../pos/last_cash_sale.dart';
 
 const destinations = [
   ('/pos', 'POS', Icons.point_of_sale_outlined),
@@ -128,6 +130,61 @@ class AppShell extends ConsumerStatefulWidget {
   final Widget child;
   @override
   ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _FullscreenButton extends StatefulWidget {
+  const _FullscreenButton({this.compact = false});
+
+  final bool compact;
+
+  @override
+  State<_FullscreenButton> createState() => _FullscreenButtonState();
+}
+
+class _FullscreenButtonState extends State<_FullscreenButton> {
+  final controller = AppFullscreenController();
+  StreamSubscription<bool>? subscription;
+  bool fullscreen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    fullscreen = controller.isFullscreen;
+    subscription = controller.changes.listen((value) {
+      if (mounted) setState(() => fullscreen = value);
+    });
+  }
+
+  @override
+  void dispose() {
+    subscription?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _toggle() async {
+    try {
+      await controller.toggle();
+      if (mounted) setState(() => fullscreen = controller.isFullscreen);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('Fullscreen mode is unavailable.'))),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!controller.supported) return const SizedBox.shrink();
+    return IconButton(
+      tooltip: context.tr(fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'),
+      onPressed: _toggle,
+      visualDensity: widget.compact ? VisualDensity.compact : null,
+      icon: Icon(
+        fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
+      ),
+    );
+  }
 }
 
 class _AppShellState extends ConsumerState<AppShell> {
@@ -271,6 +328,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       });
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+    final showLastCashSale = path == '/pos' || path == '/kitchen-pos';
     final compactPosSidebar =
         path == '/pos' ||
         path == '/kitchen-pos' ||
@@ -408,6 +466,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                                 ),
                               ),
                             const SizedBox(width: 2),
+                            const _FullscreenButton(compact: true),
+                            if (showLastCashSale) const LastCashSaleButton(),
                             IconButton(
                               tooltip: context.tr('Account menu'),
                               onPressed: () => showAccountMenu(context, ref),
@@ -505,6 +565,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                     const SizedBox(width: 7),
                   ],
                   StatusBadge(context.tr('Online')),
+                  const _FullscreenButton(compact: true),
+                  if (showLastCashSale) const LastCashSaleButton(),
                   IconButton(
                     onPressed: () => context.go(posRoute),
                     icon: const Icon(Icons.add_shopping_cart),
@@ -910,6 +972,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                         ),
                       ],
                       const SizedBox(width: 14),
+                      const _FullscreenButton(),
+                      if (showLastCashSale) const LastCashSaleButton(),
                       FilledButton(
                         onPressed: () => context.go(posRoute),
                         style: FilledButton.styleFrom(
