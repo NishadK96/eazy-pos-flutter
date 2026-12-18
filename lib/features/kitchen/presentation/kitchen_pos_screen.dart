@@ -489,7 +489,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   _KitchenLayout _layout = _KitchenLayout.modern;
   _KitchenCardSize _cardSize = _KitchenCardSize.standard;
   bool get _modernLayout => _layout != _KitchenLayout.classic;
-  bool get _lightLayout => _layout == _KitchenLayout.light;
+  bool get _lightLayout => _layout != _KitchenLayout.modern;
   Color get _desktopText => _lightLayout ? AppColors.ink : Colors.white;
   bool _sending = false;
   bool _savingCategoryOrder = false;

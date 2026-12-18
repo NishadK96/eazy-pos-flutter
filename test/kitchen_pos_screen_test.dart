@@ -327,6 +327,37 @@ void main() {
             .minorUnits,
         3600,
       );
+      await tester.tap(find.byKey(const ValueKey('kitchen-layout-switcher')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Classic layout'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('kitchen-product-tea-with-size')),
+      );
+      await tester.pumpAndSettle();
+      final dialog = find.byType(Dialog);
+      expect(tester.widget<Dialog>(dialog).backgroundColor, Colors.white);
+      final plus = find.descendant(
+        of: dialog,
+        matching: find.byTooltip('Increase quantity'),
+      );
+      final minus = find.descendant(
+        of: dialog,
+        matching: find.byTooltip('Decrease quantity'),
+      );
+      await tester.ensureVisible(plus);
+      for (final button in [plus, minus]) {
+        expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: dialog,
+            matching: find.text(button == plus ? '2' : '1'),
+          ),
+          findsOneWidget,
+        );
+      }
       expect(tester.takeException(), isNull);
     },
     variant: const TargetPlatformVariant({TargetPlatform.android}),

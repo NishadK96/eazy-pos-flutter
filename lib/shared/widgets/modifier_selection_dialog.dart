@@ -286,6 +286,31 @@ class _ModifierSelectionDialogState extends State<_ModifierSelectionDialog> {
     );
   }
 
+  Widget _quantityButton({required bool increase}) {
+    final enabled = increase || _quantity > 1;
+    return IconButton(
+      tooltip: increase ? 'Increase quantity' : 'Decrease quantity',
+      style: IconButton.styleFrom(
+        fixedSize: const Size(52, 48),
+        visualDensity: VisualDensity.standard,
+        backgroundColor: increase ? _focusAccent : _chrome,
+        foregroundColor: increase ? _surface : _accent,
+        disabledBackgroundColor: _groupSurface,
+        disabledForegroundColor: _muted.withValues(alpha: .55),
+        side: increase ? BorderSide.none : BorderSide(color: _frame),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      icon: Icon(increase ? Icons.add_rounded : Icons.remove_rounded, size: 28),
+      onPressed: enabled
+          ? () => setState(() {
+              _quantity = increase
+                  ? _quantity + 1
+                  : (_quantity - 1).clamp(1, _quantity).toDouble();
+            })
+          : null,
+    );
+  }
+
   Widget _itemDetails() => Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
     child: Column(
@@ -296,39 +321,25 @@ class _ModifierSelectionDialogState extends State<_ModifierSelectionDialog> {
             Expanded(
               child: Text('Quantity', style: TextStyle(color: _text)),
             ),
-            IconButton(
-              tooltip: 'Decrease quantity',
-              onPressed: _quantity > 1
-                  ? () => setState(
-                      () => _quantity = (_quantity - 1)
-                          .clamp(1, _quantity)
-                          .toDouble(),
-                    )
-                  : null,
-              color: _text,
-              icon: const Icon(Icons.remove_circle_outline),
-            ),
-            Text(
-              _quantity == _quantity.round()
-                  ? _quantity.round().toString()
-                  : _quantity.toString(),
-              style: TextStyle(
-                color: _text,
-                fontSize: 20,
-                fontWeight: FontWeight.w600,
+            _quantityButton(increase: false),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 56),
+              child: Text(
+                _quantity == _quantity.round()
+                    ? _quantity.round().toString()
+                    : _quantity.toString(),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: _text,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-            IconButton(
-              tooltip: 'Increase quantity',
-              iconSize: 30,
-              constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-              visualDensity: VisualDensity.standard,
-              onPressed: () => setState(() => _quantity++),
-              color: _text,
-              icon: const Icon(Icons.add_circle_outline),
-            ),
+            _quantityButton(increase: true),
           ],
         ),
+        const SizedBox(height: 12),
         TextFormField(
           focusNode: _noteFocus,
           initialValue: _note,
