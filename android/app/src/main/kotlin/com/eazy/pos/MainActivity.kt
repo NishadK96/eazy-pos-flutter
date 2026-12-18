@@ -26,6 +26,7 @@ import com.sunmi.peripheral.printer.SunmiPrinterService
 import java.util.UUID
 
 class MainActivity : FlutterActivity() {
+    private var rearDisplay: RearDisplayController? = null
     private var sunmiPrinter: SunmiPrinterService? = null
     private var sunmiBound = false
     private val sunmiCallback = object : InnerPrinterCallback() {
@@ -72,6 +73,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        rearDisplay = RearDisplayController(this, flutterEngine.dartExecutor.binaryMessenger)
         registerUsbPermissionReceiver()
         if (Build.MANUFACTURER.equals("SUNMI", ignoreCase = true)) {
             sunmiBound = runCatching {
@@ -357,7 +359,19 @@ class MainActivity : FlutterActivity() {
         usbReceiverRegistered = true
     }
 
+    override fun onStart() {
+        super.onStart()
+        rearDisplay?.start()
+    }
+
+    override fun onStop() {
+        rearDisplay?.stop()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        rearDisplay?.dispose()
+        rearDisplay = null
         if (sunmiBound) {
             runCatching { InnerPrinterManager.getInstance().unBindService(this, sunmiCallback) }
         }

@@ -15,6 +15,7 @@ import '../../shared/models/entities.dart';
 import '../../shared/widgets/ui.dart';
 import '../../shared/widgets/document_preview_actions.dart';
 import '../store/app_store.dart';
+import '../pos/customer_display.dart';
 import '../backend/presentation/backend_controller.dart';
 import '../printers/application/printer_controller.dart';
 import '../printers/application/printer_document_service.dart';
@@ -7327,6 +7328,8 @@ class SettingsScreen extends ConsumerWidget {
           const SizedBox(height: 10),
           const _OrderTypeSettings(),
           const SizedBox(height: 10),
+          const Surface(child: CustomerDisplaySetting()),
+          const SizedBox(height: 10),
           for (final section in sections)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -7368,6 +7371,8 @@ class _VanSalesSettings extends ConsumerWidget {
             subtitle: 'Essential settings for this van sales device.',
           ),
           const SizedBox(height: 18),
+          const Surface(child: CustomerDisplaySetting()),
+          const SizedBox(height: 10),
           const AppUpdateSettingsCard(),
           const SizedBox(height: 10),
           Surface(

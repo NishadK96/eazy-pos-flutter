@@ -208,6 +208,36 @@ void main() {
     },
   );
 
+  test('offline KOT renders multiple Arabic and wrapped modifiers', () async {
+    final bytes = await PrinterDocumentService.kitchenTicket(
+      const KitchenPrintJob(
+        id: 'offline',
+        status: 'pending',
+        transactionId: '74-000003',
+        locationId: '74',
+        template: 'thermal',
+        printer: KitchenErpPrinter(id: '11', name: 'KITCHEN KOT'),
+        attempts: 0,
+        items: [
+          KitchenJobItem(
+            productName: 'بطاطس كبير',
+            quantity: 1,
+            modifiers: [
+              KitchenJobItem(productName: 'بدون مايونيز', quantity: 1),
+              KitchenJobItem(productName: 'بدون سلطة', quantity: 1),
+              KitchenJobItem(
+                productName: 'بدون مايونيز بطاطس مع صلصة إضافية على الجانب',
+                quantity: 2,
+              ),
+            ],
+          ),
+        ],
+      ),
+      offlineMetadata: 'Takeaway',
+    );
+    expect(bytes.take(4), [0x25, 0x50, 0x44, 0x46]);
+  });
+
   test('billing templates generate distinct print layouts', () async {
     Future<List<int>> build(String template) {
       const defaults = PrinterSettings();

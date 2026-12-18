@@ -1648,10 +1648,28 @@ class PrinterDocumentService {
                       style: pw.TextStyle(fontSize: baseSize),
                     ),
                     pw.Expanded(
-                      child: PdfFonts.bilingual(
-                        modifier.productName,
-                        style: pw.TextStyle(fontSize: baseSize),
-                      ),
+                      // Keep RTL modifiers beside their quantity and inside
+                      // the PSF-307 printable width, like the parent item.
+                      child: offlineMetadata != null
+                          ? pw.Padding(
+                              padding: pw.EdgeInsets.only(
+                                right: 7 * PdfPageFormat.mm,
+                              ),
+                              child: pw.Column(
+                                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                                children: [
+                                  PdfFonts.bilingual(
+                                    modifier.productName,
+                                    textAlign: pw.TextAlign.left,
+                                    style: pw.TextStyle(fontSize: baseSize),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : PdfFonts.bilingual(
+                              modifier.productName,
+                              style: pw.TextStyle(fontSize: baseSize),
+                            ),
                     ),
                   ],
                 ),

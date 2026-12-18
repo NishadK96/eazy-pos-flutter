@@ -21,6 +21,7 @@ import '../../pos/pos_screen.dart' show showPosCustomerSelector;
 import '../../printers/application/printer_controller.dart';
 import '../../settings/application/payment_method_settings_controller.dart';
 import '../../store/app_store.dart';
+import '../../pos/customer_display.dart';
 
 /// Manual route billing. The open register determines the van/location used
 /// by the backend; pump/route scheduling and vehicle transfers are not assumed.
@@ -323,6 +324,11 @@ class _VanPosScreenState extends ConsumerState<VanPosScreen> {
           ),
         );
       }
+      if (!mounted) return;
+      await showCustomerDisplay(
+        Navigator.of(context, rootNavigator: true),
+        completedSale,
+      );
       if (!mounted) return;
       if (created.id.isNotEmpty) {
         await showDialog<void>(
