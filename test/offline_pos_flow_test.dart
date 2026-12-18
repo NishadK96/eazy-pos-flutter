@@ -1,3 +1,6 @@
+import 'package:eazy_pos/features/kitchen/application/anas_offline_kot.dart';
+import 'package:eazy_pos/features/printers/application/printer_document_service.dart';
+
 import 'package:eazy_pos/features/offline_pos/data/offline_pos_storage.dart';
 import 'package:eazy_pos/features/offline_pos/domain/offline_pos_entities.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +22,17 @@ class _OfflineApi extends Api {
   _OfflineApi();
 
   int syncCalls = 0;
+  final kitchenSales = <Map<String,dynamic>>[];
+  @override
+  Future<Map<String,dynamic>> createSalePayload({
+    required String accessToken,
+    required Map<String,dynamic> sell,
+    bool requestKitchenReceipt = false,
+  }) async {
+    kitchenSales.add(sell);
+    return {'transaction_id': 555};
+  }
+
 
   @override
   Future<List<PaymentOption>> paymentOptions(String token) async => const [
@@ -117,6 +131,48 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('Anas reserves one offline KOT before printing and skips it after restart', () async {
+    final api = _OfflineApi();
+    final context = OfflinePosContext(id:'anas',locationId:'74',cashRegisterId:'12',
+        businessId:'70',userId:'3',authorizedUntil:DateTime.now().add(const Duration(days:1)));
+    await OfflinePosStorage().save(OfflinePosState(context:context, catalog:const OfflineCatalog()));
+    Future<ProviderContainer> start() async {
+      final c = _container(api);
+      addTearDown(c.dispose);
+
+      await c.read(offlinePosControllerProvider.future);
+      return c;
+    }
+    final c = await start();
+    const product = Product(id:'88',variationId:'91',name:'Coffee',sku:'coffee',
+        barcode:'',categoryId:'',purchasePrice:0,sellingPrice:100,stock:1,minimumStock:0);
+    var tickets = 0;
+    final sale = await c.read(offlinePosControllerProvider.notifier).queueKitchenOrder(
+      locationId:'74',customer:const Customer(id:'1',name:'Walk-in',phone:''),
+      lines:[CartLine(product:product,itemNote:'No sugar')],
+      clientTransactionId:'test-local',saleNote:'Takeaway',status:'final',
+      onLocalKotReserved: () { tickets++; });
+    expect(tickets,1);
+    expect(api.kitchenSales,isEmpty);
+    final job = anasOfflineKot(sale);
+    expect(job.printer.id,'11');
+    expect(job.transactionId,'74-000001');
+    expect(sale.invoiceNo, startsWith('OFF-K-'));
+    expect(sale.copyWith().offlinePrintRef, job.transactionId);
+    expect(job.items.single.note,'No sugar');
+    expect(await PrinterDocumentService.kitchenTicket(job),isNotEmpty);
+    final restarted = await start();
+    expect(restarted.read(offlinePosControllerProvider).requireValue.queue.single.payload['_skip_kitchen_print'],true);
+    final ctrl = restarted.read(offlinePosControllerProvider.notifier);
+    await ctrl.syncNow();
+    await ctrl.syncNow();
+    expect(api.kitchenSales,hasLength(1));
+    expect(api.kitchenSales.single.containsKey('_local_kot'),false);
+    expect(restarted.read(offlinePosControllerProvider).requireValue.queue.single.status,'synchronized');
+  });
+
+
 
   test(
     'dismisses only confirmed kitchen print requests and persists the queue',

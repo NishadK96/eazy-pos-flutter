@@ -1476,7 +1476,10 @@ class PrinterDocumentService {
   /// Builds a platform-independent ticket from the durable structured payload.
   /// This avoids HTML/WebView differences on Windows and keeps Arabic shaping
   /// available through the app's embedded PDF font.
-  static Future<Uint8List> kitchenTicket(KitchenPrintJob job) async {
+  static Future<Uint8List> kitchenTicket(
+    KitchenPrintJob job, {
+    String? offlineMetadata,
+  }) async {
     final format = job.template == 'offline_demo'
         ? PdfPageFormat(
             80 * PdfPageFormat.mm,
@@ -1497,7 +1500,7 @@ class PrinterDocumentService {
       job.htmlContent,
       'kitchen-order__number',
     );
-    final metadata = _htmlClassText(job.htmlContent, 'kitchen-order__meta');
+    final metadata = offlineMetadata ?? _htmlClassText(job.htmlContent, 'kitchen-order__meta');
     final foodPreparation = job.template == 'food_preparation';
     document.addPage(
       pw.MultiPage(

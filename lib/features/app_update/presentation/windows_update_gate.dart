@@ -6,6 +6,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../../core/network/api_provider.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../auth/auth_controller.dart';
 import '../application/windows_update_installer.dart';
 import '../domain/app_update_info.dart';
 
@@ -38,6 +39,15 @@ class _WindowsUpdateGateState extends ConsumerState<WindowsUpdateGate> {
 
   Future<void> _checkForUpdate() async {
     try {
+      // Only the dedicated Anas package uses manual updates. Never infer
+      // the current business from the last offline catalog on this device.
+      if (const bool.fromEnvironment('ANAS_MANUAL_UPDATES')) {
+        final auth = ref.read(authControllerProvider.notifier);
+        final revision = auth.sessionRevision;
+        final accounts = await auth.savedAccounts();
+        if (!mounted || auth.sessionRevision != revision) return;
+        if (accounts.any((a) => a.active && a.profile.businessId == '70')) return;
+      }
       final currentVersion = await installedAppVersion();
       final update = await ref
           .read(apiProvider)

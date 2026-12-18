@@ -866,6 +866,7 @@ class Sale {
     this.waiterId = '',
     this.serviceTypeId = '',
     this.saleNote = '',
+    this.offlinePrintRef,
     this.isKitchenOrder = false,
     this.payments = const [],
     this.hasCustomerAdvance = false,
@@ -903,6 +904,8 @@ class Sale {
   final String quotationTerms;
   final String vehicleNumber;
 
+  final String? offlinePrintRef;
+
   Sale copyWith({
     String? serverId,
     String? invoiceNo,
@@ -931,6 +934,7 @@ class Sale {
     localId: localId,
     serverId: serverId ?? this.serverId,
     invoiceNo: invoiceNo ?? this.invoiceNo,
+    offlinePrintRef: offlinePrintRef,
     createdAt: createdAt,
     updatedAt: DateTime.now(),
     customer: customer,

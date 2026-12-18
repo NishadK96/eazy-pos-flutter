@@ -1,7 +1,11 @@
 import 'dart:io';
 
 File? _queueFile() {
-  if (!Platform.isWindows) return null;
+  // Flutter tests mock SharedPreferences. Never open the cashier's queue
+  // from a test process, even when run directly on the Windows register.
+  if (!Platform.isWindows || Platform.environment.containsKey('FLUTTER_TEST')) {
+    return null;
+  }
   final appData = Platform.environment['LOCALAPPDATA'];
   if (appData == null || appData.isEmpty) return null;
   return File('$appData\\Eazy POS\\offline-sale-queue-v1.json');

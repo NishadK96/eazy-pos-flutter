@@ -253,6 +253,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     String paymentMethod = 'due',
     String? cashRegisterId,
     bool printKitchenTicketOnSync = true,
+    void Function()? onLocalKotReserved,
   }) async {
     final current = state.value ?? await future;
     final context = current.context;
@@ -286,6 +287,25 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
       );
     }
     final now = DateTime.now();
+    // Reserve a single local submission in the same durable write as the
+    // sale. Never convert a previously queued final order on an edit.
+    final previous = existingIndex < 0 ? null : current.queue[existingIndex];
+    final localKot = onLocalKotReserved != null &&
+        context.businessId == '70' && locationId == '74' &&
+        status == 'final' && printKitchenTicketOnSync &&
+        (previous == null || (previous.payload['sell'] as Map?)?['status'] == 'draft');
+    // Printed reference only. Keep the full transaction ID for ERP.
+    String? printRef = previous?.payload['_offline_print_ref'] as String?;
+    if (context.businessId == '70' && locationId == '74' && status == 'final' &&
+        (previous == null || (previous.payload['sell'] as Map?)?['status'] == 'draft')) {
+      final prefs = await SharedPreferences.getInstance();
+      const key = 'offline_print_sequence_70_74';
+      final next = (prefs.getInt(key) ?? 0) + 1;
+      if (await prefs.setInt(key, next)) {
+        printRef = '74-${next.toString().padLeft(6, '0')}';
+      }
+    }
+    final alreadyReserved = previous?.payload['_local_kot'] == true;
     final provisional = existingIndex >= 0
         ? current.queue[existingIndex].provisionalInvoiceRef
         : 'OFF-K-${now.microsecondsSinceEpoch}';
@@ -298,6 +318,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
         : paymentMethod.toLowerCase();
     final isPaid = normalizedPaymentMethod != 'due';
     final sale = Sale(
+      offlinePrintRef: printRef,
       localId: 'kitchen-$clientTransactionId',
       invoiceNo: provisional,
       createdAt: now,
@@ -372,7 +393,10 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
       createdAt: now,
       payload: {
         '_kind': 'kitchen',
-        if (!printKitchenTicketOnSync) '_skip_kitchen_print': true,
+        if (printRef != null) '_offline_print_ref': printRef,
+        if (localKot || alreadyReserved) '_local_kot': true,
+        if (!printKitchenTicketOnSync || localKot || alreadyReserved)
+          '_skip_kitchen_print': true,
         'sell': sell,
         '_snapshot': {
           'total': total,
@@ -415,6 +439,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     await _storage.saveQueue(updated.queue);
     state = AsyncData(updated);
     ref.read(appStoreProvider.notifier).addQueuedKitchenSale(sale);
+    if (localKot) onLocalKotReserved();
     return sale;
   }
 
@@ -972,6 +997,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
           .addQueuedKitchenSale(
             Sale(
               localId: record.localSaleId,
+              offlinePrintRef: record.payload['_offline_print_ref'] as String?,
               invoiceNo: record.provisionalInvoiceRef,
               createdAt: record.createdAt,
               updatedAt: record.createdAt,

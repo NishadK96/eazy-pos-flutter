@@ -684,7 +684,7 @@ class ConnectorReceiptLayout {
                 fontFamilyFallback: [family == latin ? arabic : latin],
                 // Each pinned font file is registered as its own family.
                 // Avoid synthetic bold on top of the actual bold face.
-                fontWeight: bold && !anasDetail &&
+                fontWeight: bold && !anasProductName && !anasDetail &&
                     (anasWindows || !_thermalOfflineFinish)
                     ? FontWeight.bold
                     : FontWeight.normal,
@@ -789,9 +789,7 @@ class ConnectorReceiptLayout {
       final canvas = Canvas(recorder)..scale(scale);
       painter.paint(canvas, Offset.zero);
       if (anasProductName) {
-        painter.paint(canvas, const Offset(0.34, 0));
-        painter.paint(canvas, const Offset(0, 0.29));
-        onProductStyle?.call('item.name ${pointSize}pt bold reinforced');
+        onProductStyle?.call('item.name ${pointSize}pt native bold single pass');
         onProductStyle = null;
       } else if (anasWindows && !anasDetail) {
         painter.paint(canvas, const Offset(0.18, 0));

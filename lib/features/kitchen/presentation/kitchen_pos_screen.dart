@@ -24,6 +24,8 @@ import '../../cash_register/presentation/cash_register_controller.dart';
 import '../../cash_register/presentation/cash_register_dialog.dart';
 import '../../invoice_layouts/presentation/invoice_layout_controller.dart';
 import '../domain/kitchen_entities.dart';
+import '../application/anas_offline_kot.dart';
+import '../../printers/application/printer_document_service.dart';
 import '../../offline_pos/presentation/offline_pos_controller.dart';
 import '../../printers/application/printer_controller.dart';
 import '../../settings/application/order_type_settings_controller.dart';
@@ -567,9 +569,18 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     }
     _pendingClientTransactionId ??=
         _offlineDraftClientId ?? _newClientTransactionId();
+    final offline = ref.read(offlinePosControllerProvider).asData?.value;
+    final localKot = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows &&
+        offline?.context?.businessId == '70' && locationId == '74' &&
+        status == 'final' && printKitchenTicketOnSync;
+    final printer = localKot
+        ? ref.read(printerControllerProvider).kitchenPrinter(anasKotPrinterId)
+        : null;
+    var reserved = false;
     final sale = await ref
         .read(offlinePosControllerProvider.notifier)
         .queueKitchenOrder(
+          onLocalKotReserved: printer == null ? null : () => reserved = true,
           locationId: locationId,
           customer: customer,
           lines: _lines.values.toList(growable: false),
@@ -584,8 +595,55 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           cashRegisterId: cashRegisterId,
           printKitchenTicketOnSync: printKitchenTicketOnSync,
         );
+    if (reserved && printer != null) {
+      final job = anasOfflineKot(sale);
+      while (true) {
+        try {
+          final bytes = await PrinterDocumentService.kitchenTicket(
+            job,
+            offlineMetadata: [
+              sale.createdAt.toLocal().toString().substring(0, 16),
+              if (sale.tableId.isNotEmpty) 'Table ID ${sale.tableId}',
+              sale.saleNote,
+            ].join('\n'),
+          );
+          final accepted = await PrinterDocumentService.printPdfBytes(
+            bytes,
+            name: 'Offline KOT ${job.transactionId}',
+            printer: printer,
+            format: PrinterDocumentService.kitchenFormat(job.template),
+            useWindowsDriver: true,
+          );
+          if (!accepted) throw StateError('Printer rejected the ticket.');
+          writeCheckoutTiming('${DateTime.now().toUtc()} offline KOT accepted printer=${printer.name} skip_on_sync=true');
+          if (mounted) _show('Order saved offline. Kitchen ticket sent to ${printer.name}.');
+          break;
+        } catch (error) {
+          writeCheckoutTiming('${DateTime.now().toUtc()} offline KOT failed: $error');
+          if (!mounted) break;
+          final retry = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (dialog) => AlertDialog(
+              title: const Text('Order saved offline'),
+              content: Text('Kitchen printing could not be confirmed. Check ${printer.name} before retrying. Sync will not print this ticket.\n$error'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Close')),
+                FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Retry kitchen ticket')),
+              ],
+            ),
+          );
+          if (retry != true || !mounted) break;
+        }
+      }
+    }
     if (!mounted) return sale;
     if (resetOrder) _resetOrder();
+    if (reserved) return sale;
+    if (localKot && printer == null) {
+      _show('Order saved. Pair KITCHEN KOT in Printer settings. Ticket deferred until sync.');
+      return sale;
+    }
     _show(
       '${status == 'draft'
           ? 'Offline draft'
@@ -2225,10 +2283,13 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       return;
     }
     if (_offlineCheckout && _savedTransactionId == null) {
+      setState(() => _sending = true);
       try {
         await _queueOfflineOrder('final');
       } catch (error) {
         if (mounted) _show('Unable to queue kitchen order: $error');
+      } finally {
+        if (mounted) setState(() => _sending = false);
       }
       return;
     }
