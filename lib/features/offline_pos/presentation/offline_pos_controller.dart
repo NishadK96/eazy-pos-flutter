@@ -353,13 +353,9 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     String? printRef = previous?.payload['_offline_print_ref'] as String?;
     if (context.businessId == '70' && locationId == '74' && status == 'final' &&
         (previous == null || (previous.payload['sell'] as Map?)?['status'] == 'draft')) {
-      final prefs = await SharedPreferences.getInstance();
       onSaveTiming?.call('sequence start');
-      const key = 'offline_print_sequence_70_74';
-      final next = (prefs.getInt(key) ?? 0) + 1;
-      if (await prefs.setInt(key, next)) {
-        printRef = '74-${next.toString().padLeft(6, '0')}';
-      }
+      final next = await _storage.nextAnasSequence();
+      printRef = '74-${next.toString().padLeft(6, '0')}';
       _requireAccount(context);
     }
     onSaveTiming?.call('sequence complete');

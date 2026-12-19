@@ -34,3 +34,5 @@ Future<bool> writeWindowsSaleQueue(String payload) async {
     }
   }
 }
+
+bool get useAndroidCheckoutStorage => Platform.isAndroid;

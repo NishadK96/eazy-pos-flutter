@@ -82,6 +82,7 @@ class MainActivity : FlutterActivity() {
             }.getOrDefault(false)
         }
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        registerCheckoutStorage(messenger, filesDir)
         MethodChannel(
             messenger,
             "com.eazy.pos/sunmi_raster",

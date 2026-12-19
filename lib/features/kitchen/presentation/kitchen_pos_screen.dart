@@ -663,10 +663,12 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             useWindowsDriver: true,
           );
           if (!accepted) throw StateError('Printer rejected the ticket.');
+          onSaveTiming?.call('KOT accepted');
           writeCheckoutTiming('${DateTime.now().toUtc()} offline KOT accepted total=${kotWatch.elapsedMilliseconds}ms | ${steps.join(' | ')} skip_on_sync=true');
           if (mounted) _show('Order saved offline. Kitchen ticket sent to ${printer.name}.');
           break;
         } catch (error) {
+          onSaveTiming?.call('KOT failed');
           writeCheckoutTiming('${DateTime.now().toUtc()} offline KOT failed: $error');
           if (!mounted) break;
           final retry = await showDialog<bool>(
@@ -2398,6 +2400,22 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _submitKitchenOrder({bool printBill = false}) async {
+    final watch = Stopwatch()..start();
+    final steps = <String>['0ms Send KOT tapped'];
+    void mark(String stage) {
+      steps.add('${watch.elapsedMilliseconds}ms $stage');
+      if (checkoutTimingEnabled && (stage == 'KOT accepted' || stage == 'KOT failed' || stage == 'online printing returned')) {
+        writeCheckoutTiming(steps.join(' | '));
+      }
+    }
+    try {
+      await _sendKitchenOrder(printBill, mark);
+    } finally {
+      if (checkoutTimingEnabled) writeCheckoutTiming('Send KOT flow ended ${watch.elapsedMilliseconds}ms | ${steps.last}');
+    }
+  }
+
+  Future<void> _sendKitchenOrder(bool printBill, void Function(String) mark) async {
     if (_sending) return;
     if (_lines.isEmpty && _savedTransactionId == null) {
       _show('Add an item before sending an order.');
@@ -2406,7 +2424,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     if (_offlineCheckout && _savedTransactionId == null) {
       setState(() => _sending = true);
       try {
-        await _queueOfflineOrder('final');
+        mark('offline');
+        await _queueOfflineOrder('final', onSaveTiming: mark);
       } catch (error) {
         if (mounted) _show('Unable to queue kitchen order: $error');
       } finally {
@@ -2466,6 +2485,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
               grossDiscount: _grossDiscount,
             );
       }
+      mark('online order saved');
       final summary = await ref
           .read(kitchenPrintingControllerProvider.notifier)
           .processTransaction(
@@ -2474,6 +2494,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             saleJobs: saleJobs,
           );
       if (!mounted) return;
+      mark('online printing returned');
       ref.invalidate(kitchenOrdersProvider(locationId!));
       _show(
         'Kitchen order #$transactionId saved and ${summary.printedCount} '

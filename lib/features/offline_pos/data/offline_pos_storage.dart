@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/services.dart' show MethodChannel;
 
 import 'package:flutter/foundation.dart' show compute;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +9,29 @@ import 'windows_sale_queue_stub.dart'
     if (dart.library.io) 'windows_sale_queue_io.dart';
 
 class OfflinePosStorage {
+  OfflinePosStorage({MethodChannel? androidStorage})
+      : _android = androidStorage ?? (useAndroidCheckoutStorage
+            ? const MethodChannel('com.eazy.pos/checkout_storage') : null);
+
+  final MethodChannel? _android;
+
+  Future<String?> _readQueue() async => _android != null
+      ? _android.invokeMethod<String>('read')
+      : readWindowsSaleQueue();
+
+  Future<int> nextAnasSequence() async {
+    const key = 'offline_print_sequence_70_74';
+    final prefs = await SharedPreferences.getInstance();
+    final floor = prefs.getInt(key) ?? 0;
+    if (_android != null) {
+      final next = await _android.invokeMethod<int>('next', floor);
+      if (next == null || next <= floor) throw StateError('Invoice sequence unavailable.');
+      return next;
+    }
+    if (!await prefs.setInt(key, floor + 1)) throw StateError('Invoice sequence unavailable.');
+    return floor + 1;
+  }
+
   static const _contextKey = 'offline_pos_context_v1';
   static const _queueKey = 'offline_pos_queue_v1';
   static const _catalogKey = 'offline_pos_catalog_v1';
@@ -24,7 +48,7 @@ class OfflinePosStorage {
     final preferences = await SharedPreferences.getInstance();
     return compute(_decodeState, (
       context: preferences.getString(_contextKey),
-      queue: await readWindowsSaleQueue() ?? preferences.getString(_queueKey),
+      queue: await _readQueue() ?? preferences.getString(_queueKey),
       catalog: preferences.getString(_catalogKey),
     ));
   }
@@ -64,7 +88,7 @@ class OfflinePosStorage {
   Future<List<OfflineSaleRecord>> queueFor(OfflinePosContext context) async {
     await _writes;
     final prefs = await SharedPreferences.getInstance();
-    final raw = await readWindowsSaleQueue() ?? prefs.getString(_queueKey);
+    final raw = await _readQueue() ?? prefs.getString(_queueKey);
     return _decodeState((context: jsonEncode(context.toJson()), queue: raw, catalog: null)).queue;
   }
 
@@ -81,7 +105,8 @@ class OfflinePosStorage {
 
   Future<void> _mergeQueue(List<OfflineSaleRecord> queue, OfflinePosContext context) async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = await readWindowsSaleQueue() ?? prefs.getString(_queueKey);
+    final previous = await _readQueue();
+    final raw = previous ?? prefs.getString(_queueKey);
     final rows = raw == null ? <dynamic>[] : jsonDecode(raw) as List;
     final updates = <(String, String), OfflineSaleRecord>{};
     for (final record in queue) {
@@ -104,6 +129,14 @@ class OfflinePosStorage {
     }
     rows.addAll(updates.values.map((record) => record.toJson()));
     final payload = jsonEncode(rows);
+    if (_android != null) {
+      if (payload == previous) return;
+      final saved = await _android.invokeMethod<bool>('write', {
+        'previous': previous, 'payload': payload,
+      });
+      if (saved != true) throw StateError('Offline queue write was not confirmed.');
+      return;
+    }
     if (await writeWindowsSaleQueue(payload)) return;
     final saved = await (await SharedPreferences.getInstance()).setString(
       _queueKey, payload,

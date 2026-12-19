@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:eazy_pos/features/offline_pos/data/offline_pos_storage.dart';
 import 'package:eazy_pos/features/offline_pos/domain/offline_pos_entities.dart';
@@ -75,6 +77,47 @@ void main() {
 
     await storage.save(state);
     expect(await storage.canResumeOffline(), isTrue);
+    const channel = MethodChannel('test/checkout');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('offline_print_sequence_70_74', 42);
+    final old = prefs.getString('offline_pos_queue_v1')!;
+    final rows = jsonDecode(old) as List;
+    rows.add({
+      ...rows.first as Map,
+      'local_sale_id': 'other',
+      'unknown': 'preserve',
+    });
+    await prefs.setString('offline_pos_queue_v1', jsonEncode(rows));
+    String? disk;
+    var fail = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'next') return (call.arguments as int) + 1;
+          if (call.method == 'read') return disk;
+          if (fail) return false;
+          expect(call.arguments['previous'], disk);
+          disk = call.arguments['payload'] as String;
+          return true;
+        });
+    final android = OfflinePosStorage(androidStorage: channel);
+    expect(await android.nextAnasSequence(), 43);
+    await android.saveQueue(state.queue, context: state.context!);
+    expect((jsonDecode(disk!) as List).last['unknown'], 'preserve');
+    expect(prefs.getString('offline_pos_queue_v1'), jsonEncode(rows));
+    expect(
+      (await OfflinePosStorage(androidStorage: channel).load()).queue.length,
+      2,
+    );
+    fail = true;
+    final previous = disk;
+    disk = '[]';
+    await expectLater(
+      android.saveQueue(state.queue, context: state.context!),
+      throwsStateError,
+    );
+    expect(disk, '[]');
+    disk = previous;
+    await prefs.setString('offline_pos_queue_v1', old);
     final restored = await OfflinePosStorage().load();
 
     expect(restored.context?.id, 'context-1');
