@@ -303,6 +303,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     String? cashRegisterId,
     bool printKitchenTicketOnSync = true,
     void Function()? onLocalKotReserved,
+    void Function(String)? onSaveTiming,
   }) async {
     final current = state.asData?.value ?? await future;
     final context = current.context;
@@ -353,6 +354,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     if (context.businessId == '70' && locationId == '74' && status == 'final' &&
         (previous == null || (previous.payload['sell'] as Map?)?['status'] == 'draft')) {
       final prefs = await SharedPreferences.getInstance();
+      onSaveTiming?.call('sequence start');
       const key = 'offline_print_sequence_70_74';
       final next = (prefs.getInt(key) ?? 0) + 1;
       if (await prefs.setInt(key, next)) {
@@ -360,6 +362,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
       }
       _requireAccount(context);
     }
+    onSaveTiming?.call('sequence complete');
     final alreadyReserved = previous?.payload['_local_kot'] == true;
     final provisional = existingIndex >= 0
         ? current.queue[existingIndex].provisionalInvoiceRef
@@ -493,7 +496,9 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
       queue.add(record);
     }
     final updated = current.copyWith(queue: queue);
-    await _storage.saveQueue(updated.queue, context: context);
+    onSaveTiming?.call('queue write start');
+    await _storage.saveQueue([record], context: context);
+    onSaveTiming?.call('queue durable');
     _requireAccount(context);
     state = AsyncData(updated);
     ref.read(appStoreProvider.notifier).addQueuedKitchenSale(sale);

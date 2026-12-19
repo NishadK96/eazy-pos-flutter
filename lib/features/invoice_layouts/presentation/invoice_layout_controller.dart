@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:intl/intl.dart';
 import 'package:flutter/foundation.dart';
 import 'package:crypto/crypto.dart';
@@ -131,7 +132,32 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     return layouts.length;
   }
 
-  String _offlineQrKey(String locationId) => 'offline_phase_one_qr.$locationId';
+  String? _qrBusiness(String locationId) {
+    final active = ref.read(authControllerProvider.notifier).activeProfile?.businessId;
+    final prepared = ref.read(offlinePosControllerProvider).asData?.value.context;
+    if (active != null && active.isNotEmpty) return active;
+    return prepared?.locationId == locationId ? prepared?.businessId : null;
+  }
+
+  String _offlineQrKey(String business, String locationId) =>
+      'offline_phase_one_qr.v2.$business.$locationId';
+
+  (String, String)? _identityOf(BusinessProfile? business) {
+    if (business == null) return null;
+    final seller = [
+      business.nameAr,
+      business.name,
+      business.nameEn,
+    ].map((name) => name.trim()).firstWhere(
+      (name) => name.isNotEmpty,
+      orElse: () => '',
+    );
+    final vat = business.taxNumber.trim();
+    if (seller.isEmpty || !RegExp(r'^3[0-9]{13}3$').hasMatch(vat)) {
+      return null;
+    }
+    return (seller, vat);
+  }
 
   Future<void> _prepareOfflineQrIdentity(String locationId) async {
     void log(String outcome) {
@@ -142,38 +168,16 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         );
       }
     }
-
     String errorKind(Object error) {
       final code = error is ApiException ? error.statusCode : null;
       return code == null ? error.runtimeType.toString() : 'http_$code';
     }
-
-    (String, String)? identityOf(BusinessProfile? business) {
-      if (business == null) return null;
-      final seller = [
-        business.nameAr,
-        business.name,
-        business.nameEn,
-      ].map((name) => name.trim()).firstWhere(
-        (name) => name.isNotEmpty,
-        orElse: () => '',
-      );
-      final vat = business.taxNumber.trim();
-      if (seller.isEmpty || !RegExp(r'^3[0-9]{13}3$').hasMatch(vat)) {
-        return null;
-      }
-      return (seller, vat);
-    }
-
     var stage = 'cache_open';
     try {
       final preferences = await SharedPreferences.getInstance();
-      final key = _offlineQrKey(locationId);
-      stage = 'cache_clear';
-      if (!await preferences.remove(key)) {
-        log('result=failed reason=cache_clear_failed');
-        return;
-      }
+      final businessId = _qrBusiness(locationId);
+      if (businessId == null || businessId.isEmpty) return;
+      final key = _offlineQrKey(businessId, locationId);
       stage = 'authentication';
       if (ref.read(authControllerProvider).asData?.value ==
           'offline-local-session') {
@@ -186,12 +190,14 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       if (status.locations.any(
         (location) => location.id == locationId && location.configured,
       )) {
+        await preferences.remove(key);
         log('result=skipped reason=phase2_location');
         return;
       }
       if (status.installed &&
           status.subscriptionEnabled &&
           !status.locations.any((location) => location.id == locationId)) {
+        await preferences.remove(key);
         log('result=skipped reason=location_absent_from_zatca_status');
         return;
       }
@@ -202,7 +208,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         final business = await _authorized(
           (token) => ref.read(apiProvider).businessDetails(token),
         );
-        identity = identityOf(business);
+        identity = _identityOf(business);
         if (identity == null) {
           log('result=lookup_incomplete reason=seller_name_or_vat_invalid');
         }
@@ -210,13 +216,14 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         log('result=lookup_failed reason=business_details_${errorKind(error)}');
       }
       if (identity == null) {
-        identity = identityOf(ref.read(appStoreProvider).business);
+        identity = _identityOf(ref.read(appStoreProvider).business);
         source = 'current_erp_business_profile';
       }
       if (identity == null) {
         log('result=failed reason=no_valid_seller_name_and_vat');
         return;
       }
+      if (_qrBusiness(locationId) != businessId) return;
       stage = 'cache_write';
       if (!await preferences.setStringList(key, [identity.$1, identity.$2])) {
         log('result=failed reason=cache_write_failed');
@@ -231,15 +238,31 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
   Future<String?> _offlinePhaseOneQr(Sale sale, String locationId, {
     void Function(String)? onReceiptTiming,
   }) async {
-    final status = ref.read(zatcaControllerProvider).asData?.value;
-    if (status?.locations.any(
-          (location) => location.id == locationId && location.configured,
-        ) == true) {
-      onReceiptTiming?.call('phase1_qr_reason=phase2_location');
-      return null;
-    }
     final preferences = await SharedPreferences.getInstance();
-    final identity = preferences.getStringList(_offlineQrKey(locationId));
+    final businessId = _qrBusiness(locationId);
+    final prepared = ref.read(offlinePosControllerProvider).asData?.value.context;
+    if (businessId == null || businessId.isEmpty || prepared?.businessId != businessId ||
+        prepared?.locationId != locationId) return null;
+    final key = _offlineQrKey(businessId, locationId);
+    final status = ref.read(zatcaControllerProvider).asData?.value;
+    if (status != null) {
+      final phase2 = status.locations.any((l) => l.id == locationId && l.configured);
+      if (phase2 || (status.installed && status.subscriptionEnabled &&
+          !status.locations.any((l) => l.id == locationId))) {
+        await preferences.remove(key);
+        onReceiptTiming?.call(phase2 ? 'phase1_qr_reason=phase2_location' : 'phase1_qr_reason=location_missing');
+        return null;
+      }
+    }
+    var identity = preferences.getStringList(key);
+    // Apply the same eligibility checks as online preparation.
+    if (status != null && identity == null) {
+      final seller = _identityOf(ref.read(appStoreProvider).business);
+      if (seller != null) {
+        identity = [seller.$1, seller.$2];
+        await preferences.setStringList(key, identity);
+      }
+    }
     if (identity == null || identity.length != 2) {
       onReceiptTiming?.call('phase1_qr_reason=seller_identity_not_prepared');
       return null;
@@ -860,6 +883,40 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     );
   }
 
+  static String? _logoHash;
+  static Future<Uint8List>? _logoPixels;
+
+  static Future<Uint8List> _anasLogo(String hash, Uint8List bytes) async {
+    if (_logoHash == hash && _logoPixels != null) return _logoPixels!;
+    final work = compute(ditherReceiptLogo, bytes);
+    _logoHash = hash;
+    _logoPixels = work;
+    try {
+      return await work;
+    } catch (_) {
+      if (identical(work, _logoPixels)) _logoPixels = null;
+      rethrow;
+    }
+  }
+
+  Future<void> warmAnasLogo() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      final context = (await ref.read(offlinePosControllerProvider.future)).context;
+      if (!ref.mounted || context?.businessId != '70' || context?.locationId != '74') return;
+      final token = ref.read(authControllerProvider).asData?.value;
+      if (token != null && token != 'offline-local-session' && _qrBusiness('74') == '70') {
+        unawaited(_prepareOfflineQrIdentity('74'));
+      }
+      final bundle = await ref.read(offlineInvoiceLayoutRepositoryProvider).loadLayout('74', 'pos', '102');
+      final logo = bundle?.assets['logo'];
+      if (bundle == null || logo == null || !usesAnasThermalProfile(bundle.manifest, currentBusinessId: '70')) return;
+      await _anasLogo(sha256.convert(logo).toString(), logo);
+    } catch (_) {
+      // The print path retries if preparation is unavailable.
+    }
+  }
+
   final _verifiedProvisionalHashes = Expando<String>();
 
   Future<Uint8List?> _renderProvisional(
@@ -1017,7 +1074,8 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             if (hash != asset['sha256']) return null;
             _verifiedProvisionalHashes[bytes] = hash;
             if (anasThermal && asset['id'] == 'logo') {
-              final printedLogo = await compute(ditherReceiptLogo, bytes);
+              onTiming?.call(_logoHash == hash && _logoPixels != null ? 'Anas logo cache hit' : 'Anas logo cache miss');
+              final printedLogo = await _anasLogo(hash, bytes);
               onTiming?.call('Anas logo clustered 203dpi');
               return printedLogo;
             }

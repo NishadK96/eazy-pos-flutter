@@ -93,6 +93,7 @@ class OfflinePosStorage {
     }
     for (var i = 0; i < rows.length; i++) {
       final row = rows[i] as Map<String, dynamic>;
+      if (!updates.containsKey(('${row['client_transaction_id']}', '${row['local_sale_id']}'))) continue;
       final old = OfflineSaleRecord.fromJson(row);
       if (!old.belongsTo(context)) continue;
       final replacement = updates.remove((old.clientTransactionId, old.localSaleId));

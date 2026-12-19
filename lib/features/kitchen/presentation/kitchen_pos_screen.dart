@@ -509,6 +509,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(ref.read(invoiceLayoutControllerProvider.notifier).warmAnasLogo());
+    });
     unawaited(_loadLayoutPreference());
   }
 
@@ -571,6 +574,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     String? cashRegisterId,
     bool resetOrder = true,
     bool printKitchenTicketOnSync = true,
+    void Function(String)? onSaveTiming,
   }) async {
     final store = ref.read(appStoreProvider);
     final locationId = _locationId(store);
@@ -616,6 +620,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     final sale = await ref
         .read(offlinePosControllerProvider.notifier)
         .queueKitchenOrder(
+          onSaveTiming: onSaveTiming,
           onLocalKotReserved: printer == null ? null : () => reserved = true,
           locationId: locationId,
           customer: customer,
@@ -631,10 +636,15 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           cashRegisterId: cashRegisterId,
           printKitchenTicketOnSync: printKitchenTicketOnSync,
         );
+    onSaveTiming?.call('sale saved offline');
     if (reserved && printer != null) {
       final job = anasOfflineKot(sale);
       while (true) {
         try {
+          final kotWatch = Stopwatch()..start();
+          final steps = <String>[];
+          void mark(String stage) => steps.add('${kotWatch.elapsedMilliseconds}ms $stage');
+          mark('KOT start');
           final bytes = await PrinterDocumentService.kitchenTicket(
             job,
             offlineMetadata: [
@@ -643,7 +653,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
               sale.saleNote,
             ].join('\n'),
           );
+          mark('KOT rendered');
           final accepted = await PrinterDocumentService.printPdfBytes(
+            onTiming: mark,
             bytes,
             name: 'Offline KOT ${job.transactionId}',
             printer: printer,
@@ -651,7 +663,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             useWindowsDriver: true,
           );
           if (!accepted) throw StateError('Printer rejected the ticket.');
-          writeCheckoutTiming('${DateTime.now().toUtc()} offline KOT accepted printer=${printer.name} skip_on_sync=true');
+          writeCheckoutTiming('${DateTime.now().toUtc()} offline KOT accepted total=${kotWatch.elapsedMilliseconds}ms | ${steps.join(' | ')} skip_on_sync=true');
           if (mounted) _show('Order saved offline. Kitchen ticket sent to ${printer.name}.');
           break;
         } catch (error) {
@@ -1314,13 +1326,14 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         final sale = await _queueOfflineOrder(
           'final',
           paymentMethod: method.code,
+          onSaveTiming: recordTiming,
           cashRegisterId: registerId!,
           resetOrder: false,
           printKitchenTicketOnSync: sendToKitchen &&
               ref.read(printerControllerProvider).settings.posPrintingEnabled,
         );
         if (!mounted) return;
-        recordTiming('sale saved offline');
+        recordTiming('offline checkout ready');
         if (shouldPrintCustomerBill()) unawaited(_printSavedOrderBill(sale));
         _resetOrder();
         await _showCustomerOrder(sale);
