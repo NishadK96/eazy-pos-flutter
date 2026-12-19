@@ -1179,6 +1179,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           .read(kitchenPrintingControllerProvider.notifier)
           .reprintTransaction(
             transactionId,
+            confirmationContext: context,
             locationId: order.locationId.isEmpty
                 ? (_locationId(ref.read(appStoreProvider)) ?? '')
                 : order.locationId,

@@ -1,3 +1,6 @@
+import 'package:flutter/material.dart' as ui;
+import 'usb_ticket_guard.dart';
+import '../../printers/application/android_bluetooth_printer.dart';
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -322,10 +325,9 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
 
   Future<Map<String, dynamic>> lookupIssuedReceipt(String transactionId) =>
       _authorized(
-        (token) => ref.read(apiProvider).issuedSaleReceipt(
-          token,
-          transactionId: transactionId,
-        ),
+        (token) => ref
+            .read(apiProvider)
+            .issuedSaleReceipt(token, transactionId: transactionId),
       );
 
   Future<void> deleteKitchenOrder(String transactionId) => _authorized(
@@ -475,6 +477,7 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
   Future<KitchenPrintSummary> reprintTransaction(
     String transactionId, {
     String? locationId,
+    ui.BuildContext? confirmationContext,
   }) async {
     if (transactionId.isEmpty) {
       throw const ApiException('Kitchen transaction ID is missing.');
@@ -511,7 +514,14 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
     var printedCount = 0;
     for (final job in result.jobs) {
       try {
-        await printJob(job, acknowledge: false);
+        if (confirmationContext != null && !confirmationContext.mounted) {
+          throw StateError('Reprint cancelled.');
+        }
+        await printJob(
+          job,
+          acknowledge: false,
+          confirmationContext: confirmationContext,
+        );
         printedCount++;
       } catch (error) {
         failures.add('${job.printer.name}: $error');
@@ -531,6 +541,7 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
     KitchenPrintJob job, {
     bool acknowledge = true,
     bool refreshAfterPrint = true,
+    ui.BuildContext? confirmationContext,
   }) async {
     final localPrinter = ref
         .read(printerControllerProvider)
@@ -544,25 +555,73 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
       throw StateError(message);
     }
     final attemptId = _attemptId(job);
-    try {
-      late Uint8List bytes;
-      await Future.wait<void>([
-        if (acknowledge) _status(job.id, 'printing', attemptId),
-        _printDocument(job).then<void>((document) => bytes = document),
-      ]);
-      final printed = await PrinterDocumentService.printPdfBytes(
-        bytes,
-        name: 'Kitchen order ${job.transactionId} - ${job.printer.name}',
-        printer: localPrinter,
-        format: PrinterDocumentService.kitchenFormat(job.template),
-      );
-      if (!printed)
-        throw StateError('The printer rejected the kitchen ticket.');
-    } catch (error) {
-      if (acknowledge) {
-        await _reportFailure(job, attemptId, error.toString());
+    Future<void> submit(Future<void> Function() reserve) async {
+      try {
+        late Uint8List bytes;
+        await Future.wait<void>([
+          if (acknowledge) _status(job.id, 'printing', attemptId),
+          _printDocument(job).then<void>((document) => bytes = document),
+        ]);
+        await reserve();
+        final printed = await PrinterDocumentService.printPdfBytes(
+          bytes,
+          name: 'Kitchen order ${job.transactionId} - ${job.printer.name}',
+          printer: localPrinter,
+          format: PrinterDocumentService.kitchenFormat(job.template),
+        );
+        if (!printed)
+          throw StateError('The printer rejected the kitchen ticket.');
+      } catch (error) {
+        if (acknowledge) {
+          await _reportFailure(job, attemptId, error.toString());
+        }
+        rethrow;
       }
-      rethrow;
+    }
+
+    if (localPrinter.url.startsWith(AndroidBluetoothPrinter.usbUrlPrefix)) {
+      final business = ref
+          .read(authControllerProvider.notifier)
+          .activeProfile
+          ?.businessId;
+      await UsbTicketGuard.send(
+        [
+          business ?? '',
+          job.locationId,
+          job.transactionId,
+          job.printer.id,
+          job.id,
+        ],
+        needsCheck: !acknowledge || job.status != 'pending' || job.attempts > 0,
+        confirm: confirmationContext == null
+            ? null
+            : () async {
+                if (!confirmationContext.mounted) return false;
+                return await ui.showDialog<bool>(
+                      context: confirmationContext,
+                      builder: (context) => ui.AlertDialog(
+                        title: ui.Text('Check ${job.printer.name}'),
+                        content: ui.Text(
+                          'Order #${job.transactionId} may already have printed. Only send another ticket if the kitchen did not receive a complete copy.',
+                        ),
+                        actions: [
+                          ui.TextButton(
+                            onPressed: () => ui.Navigator.pop(context, false),
+                            child: const ui.Text('Cancel'),
+                          ),
+                          ui.FilledButton(
+                            onPressed: () => ui.Navigator.pop(context, true),
+                            child: const ui.Text('Send missing ticket'),
+                          ),
+                        ],
+                      ),
+                    ) ??
+                    false;
+              },
+        submit: submit,
+      );
+    } else {
+      await submit(() async {});
     }
     // Once submitted, an ERP acknowledgement or refresh failure must
     // never mark this job failed and make it eligible for another print.

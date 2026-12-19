@@ -303,23 +303,27 @@ class MainActivity : FlutterActivity() {
         manager.requestPermission(device, permissionIntent)
     }
 
+    private companion object {
+        val usbWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
+    }
+
     private fun writeUsb(device: UsbDevice, bytes: ByteArray, result: MethodChannel.Result) {
-        Thread {
+        usbWriter.execute {
             val manager = getSystemService(Context.USB_SERVICE) as UsbManager
             val target = printerEndpoint(device)
             if (target == null) {
                 runOnUiThread {
                     result.error("USB_PRINTER_NOT_FOUND", "No writable USB printer endpoint was found.", null)
                 }
-                return@Thread
+                return@execute
             }
             val (usbInterface, endpoint) = target
-            val connection = manager.openDevice(device)
+            val connection = runCatching { manager.openDevice(device) }.getOrNull()
             if (connection == null) {
                 runOnUiThread {
                     result.error("USB_OPEN_FAILED", "Could not open the USB printer.", null)
                 }
-                return@Thread
+                return@execute
             }
             try {
                 if (!connection.claimInterface(usbInterface, true)) {
@@ -327,22 +331,24 @@ class MainActivity : FlutterActivity() {
                 }
                 var offset = 0
                 while (offset < bytes.size) {
-                    // Low-cost ESC/POS printers have small input buffers. Use
-                    // conservative packets and briefly retry when the device
-                    // applies back-pressure instead of aborting the receipt.
-                    val count = minOf(2 * 1024, bytes.size - offset)
-                    val chunk = bytes.copyOfRange(offset, offset + count)
-                    var written = -1
-                    for (attempt in 0 until 4) {
-                        written = connection.bulkTransfer(endpoint, chunk, chunk.size, 10_000)
-                        if (written > 0) break
-                        Thread.sleep(60L * (attempt + 1))
+                    // One endpoint-aligned burst at a time. A negative result
+                    // can include bytes already received; never replay it.
+                    val count = minOf(endpoint.maxPacketSize.coerceIn(64, 512) *
+                        (if (endpoint.maxPacketSize == 64) 8 else 1), bytes.size - offset)
+                    var written = connection.bulkTransfer(endpoint, bytes, offset, count, 5000)
+                    var stalls = 0
+                    while (written == 0 && stalls < 3) {
+                        Thread.sleep(100L shl stalls++)
+                        written = connection.bulkTransfer(endpoint, bytes, offset, count, 5000)
                     }
-                    if (written <= 0) {
-                        throw IllegalStateException("USB printer stopped accepting receipt data.")
+                    if (written !in 1..count) {
+                        throw IllegalStateException(
+                            "USB transfer interrupted after $offset of ${bytes.size} bytes. " +
+                            "Check the ticket and printer before retrying."
+                        )
                     }
                     offset += written
-                    Thread.sleep(8)
+                    if (offset < bytes.size) Thread.sleep(8)
                 }
                 runOnUiThread { result.success(true) }
             } catch (error: Exception) {
@@ -357,7 +363,7 @@ class MainActivity : FlutterActivity() {
                 try { connection.releaseInterface(usbInterface) } catch (_: Exception) { }
                 connection.close()
             }
-        }.start()
+        }
     }
 
     private fun usbPrinterDevices(): List<UsbDevice> {

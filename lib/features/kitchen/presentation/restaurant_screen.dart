@@ -475,6 +475,7 @@ class _RestaurantScreenState extends ConsumerState<RestaurantScreen> {
           .read(kitchenPrintingControllerProvider.notifier)
           .reprintTransaction(
             transactionId,
+            confirmationContext: context,
             locationId: order.locationId.isEmpty ? _location : order.locationId,
           );
       if (mounted) {

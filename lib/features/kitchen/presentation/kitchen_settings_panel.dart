@@ -547,7 +547,7 @@ class _KitchenSettingsContent extends ConsumerWidget {
                   paired: printerState.kitchenPrinter(job.printer.id) != null,
                   onPrint: () async {
                     try {
-                      await controller.printJob(job);
+                      await controller.printJob(job, confirmationContext: context);
                       if (context.mounted)
                         _snack(context, 'Kitchen job printed.');
                     } catch (error) {
