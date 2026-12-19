@@ -16,6 +16,15 @@ void main() {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       const channel = MethodChannel('com.eazy.pos/customer_display');
+      const printer = MethodChannel('com.eazy.pos/bluetooth_printer');
+      final drawerCalls = <String>[];
+      messenger.setMockMethodCallHandler(printer, (call) async {
+        if (call.method == 'hasSunmiPrinter') return true;
+        drawerCalls.add(call.method);
+        if (drawerCalls.length > 1) throw PlatformException(code: 'offline');
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(printer, null));
       final calls = <MethodCall>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         calls.add(call);
@@ -86,6 +95,27 @@ void main() {
       expect(find.text('×1.5'), findsWidgets);
       expect(find.text(money(sale.total)), findsOneWidget);
       expect(find.text('Private customer name'), findsNothing);
+      expect(drawerCalls, isEmpty);
+      final drawer = find.text('Open Drawer');
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        expect(drawer, findsOneWidget);
+        await tester.tap(drawer);
+        await tester.pump();
+        await tester.tap(drawer);
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(drawerCalls, ['openSunmiDrawer']);
+        expect(find.text('Drawer command sent.'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+        await tester.tap(drawer);
+        await tester.pumpAndSettle();
+        expect(drawerCalls, ['openSunmiDrawer', 'openSunmiDrawer']);
+        expect(find.textContaining('Unable to open drawer'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+      } else {
+        expect(drawer, findsNothing);
+      }
       await tester.drag(find.byType(ListView), const Offset(0, -260));
       await tester.pumpAndSettle();
       expect(find.text(money(sale.total)), findsOneWidget);
@@ -95,6 +125,13 @@ void main() {
       expect(find.text('+500'), findsOneWidget);
       await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        expect(drawerCalls, List.filled(3, 'openSunmiDrawer'));
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+      } else {
+        expect(drawerCalls, isEmpty);
+      }
       await tester.tap(find.byIcon(Icons.close));
       await tester.pumpAndSettle();
       await display;

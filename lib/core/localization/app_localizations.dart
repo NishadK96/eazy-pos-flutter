@@ -2075,6 +2075,9 @@ const Map<String, String> _ar = {
   'No transactions': 'لا توجد معاملات',
   'Oldest first': 'الأقدم أولاً',
   'Open Drawer': 'فتح درج النقد',
+  'Drawer command sent.': 'تم إرسال أمر فتح درج النقد.',
+  'Unable to open drawer. Check the drawer connection.':
+      'تعذر فتح درج النقد. تحقق من توصيل الدرج.',
   'Order type': 'نوع الطلب',
   'Order type name': 'اسم نوع الطلب',
   'Out of Stock': 'نفد المخزون',

@@ -21,6 +21,43 @@ bool usesAnasThermalProfile(
       spec['paper']['paper_width_mm'] == 80;
 }
 
+// Remove thin vertical rules before screening disperses them into dots.
+// Work only at the edges and leave the image dimensions unchanged.
+void _removeSideRules(img.Image image) {
+  if (image.width < 32 || image.height < 32) return;
+  for (final fromRight in [false, true]) {
+    int column(int offset) => fromRight ? image.width - 1 - offset : offset;
+    bool isRule(int offset) {
+      var dark = 0;
+      for (var y = 0; y < image.height; y++) {
+        if (image.getPixel(column(offset), y).luminanceNormalized < 0.90) {
+          dark++;
+        }
+      }
+      return dark >= image.height * 0.85;
+    }
+
+    // A wide solid shape is part of the artwork, not a hairline.
+    var start = 0;
+    while (start < 4 && !isRule(start)) {
+      start++;
+    }
+    if (start == 4) continue;
+    var end = start + 1;
+    while (end <= start + 3 && isRule(end)) {
+      end++;
+    }
+    if (end - start > 3) continue;
+    for (var y = 0; y < image.height; y++) {
+      // Preserve the wordmark where a letter meets the rule.
+      if (image.getPixel(column(end), y).luminanceNormalized < 0.5) continue;
+      for (var i = start; i < end; i++) {
+        image.setPixelRgb(column(i), y, 255, 255, 255);
+      }
+    }
+  }
+}
+
 // Sample at 203 dpi for layout 102's 70 x 30 mm contain box.
 // The PDF still controls placement and physical size.
 Uint8List ditherReceiptLogo(Uint8List png) {
@@ -35,6 +72,7 @@ Uint8List ditherReceiptLogo(Uint8List png) {
     height: paper.width * 30 > paper.height * 70 ? null : 240,
     interpolation: img.Interpolation.average,
   );
+  _removeSideRules(dots);
   // Bound local density even on sparse lines. A whole-row limit alone
   // allows solid patches that stalled the PSF-307 during the logo.
   final random = math.Random(70);

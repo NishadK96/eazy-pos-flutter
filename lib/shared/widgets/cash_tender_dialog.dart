@@ -2,16 +2,55 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import '../../core/utils/money.dart';
+import '../../features/printers/application/android_bluetooth_printer.dart';
 import 'localized_text.dart';
 
 String cashChangeLabel(BuildContext context) =>
     context.isArabic ? 'حساب الباقي' : 'Calculate change';
 
-Future<void> showCashChange(BuildContext context, int total) =>
-    showDialog<void>(
-      context: context,
-      builder: (_) => _CashTenderDialog(total: total),
-    );
+Future<void> showCashChange(BuildContext context, int total) async {
+  final done = await showDialog<bool>(
+    context: context,
+    builder: (_) => _CashTenderDialog(total: total),
+  );
+  if (done == true && context.mounted) {
+    await requestCashDrawer(context);
+  }
+}
+
+// Both cashier entry points share one in-flight command and cooldown.
+bool _openingDrawer = false;
+
+Future<void> requestCashDrawer(BuildContext context) async {
+  if (_openingDrawer || !AndroidBluetoothPrinter.supported) return;
+  _openingDrawer = true;
+  try {
+    try {
+      if (!await AndroidBluetoothPrinter.hasSunmiPrinter()) return;
+    } on Exception {
+      return;
+    }
+    var sent = false;
+    try {
+      sent = await AndroidBluetoothPrinter.openSunmiDrawer();
+    } on Exception {
+      // A disconnected service must not change or retry the sale.
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(context.tr(sent
+              ? 'Drawer command sent.'
+              : 'Unable to open drawer. Check the drawer connection.')),
+        ),
+      );
+    }
+    await Future<void>.delayed(const Duration(seconds: 1));
+  } finally {
+    _openingDrawer = false;
+  }
+}
 
 class _CashTenderDialog extends StatefulWidget {
   const _CashTenderDialog({required this.total});
@@ -123,7 +162,7 @@ class _CashTenderDialogState extends State<_CashTenderDialog> {
       ),
       actions: [
         FilledButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.pop(context, true),
           child: const Text('Done'),
         ),
       ],

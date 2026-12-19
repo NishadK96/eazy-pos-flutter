@@ -56,6 +56,28 @@ void main() {
     }
   });
 
+  test('removes logo side rules without clipping touching letters', () {
+    final src = img.Image(width: 508, height: 240)
+      ..clear(img.ColorRgb8(255, 255, 255));
+    for (var y = 0; y < 240; y++) {
+      src.setPixelRgb(0, y, 0, 0, 0);
+      src.setPixelRgb(506, y, 80, 80, 80);
+      src.setPixelRgb(507, y, 80, 80, 80);
+    }
+    for (final x in [0, 496]) {
+      img.fillRect(src, x1: x, x2: x + 11, y1: 150, y2: 180,
+          color: img.ColorRgb8(0, 0, 0));
+    }
+    final logo = img.decodePng(ditherReceiptLogo(img.encodePng(src)))!;
+    expect([logo.width, logo.height], [508, 240]);
+    for (final x in [0, 506]) {
+      for (var y = 0; y < 240; y++) {
+        final pair = logo.getPixel(x, y).r + logo.getPixel(x + 1, y).r;
+        expect(pair, y >= 150 && y <= 180 ? 255 : 510);
+      }
+    }
+  });
+
   test('narrow dark strokes stay locally screened', () {
     final src = img.Image(width: 508, height: 240)
       ..clear(img.ColorRgb8(255, 255, 255));

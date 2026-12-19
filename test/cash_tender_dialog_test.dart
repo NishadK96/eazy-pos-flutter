@@ -1,11 +1,21 @@
 import 'package:eazy_pos/shared/widgets/cash_tender_dialog.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets('cash denominations accumulate and display change', (
     tester,
   ) async {
+    const channel = MethodChannel('com.eazy.pos/bluetooth_printer');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final commands = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'hasSunmiPrinter') return true;
+      commands.add(call.method);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -18,6 +28,11 @@ void main() {
         ),
       ),
     );
+    await tester.tap(find.text('Open cash'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+    expect(commands, isEmpty);
     await tester.tap(find.text('Open cash'));
     await tester.pumpAndSettle();
     final done = find.widgetWithText(FilledButton, 'Done');
@@ -37,5 +52,8 @@ void main() {
     await tester.tap(done);
     await tester.pumpAndSettle();
     expect(done, findsNothing);
+    expect(commands, ['openSunmiDrawer']);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
   });
 }

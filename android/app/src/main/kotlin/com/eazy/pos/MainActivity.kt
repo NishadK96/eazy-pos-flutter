@@ -150,6 +150,7 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "listPairedPrinters" -> listPairedPrinters(result)
                     "hasSunmiPrinter" -> result.success(sunmiPrinter != null)
+                    "openSunmiDrawer" -> openSunmiDrawer(result)
                     "printBytes" -> printBytes(call, result)
                     else -> result.notImplemented()
                 }
@@ -219,6 +220,23 @@ class MainActivity : FlutterActivity() {
         } catch (error: SecurityException) {
             result.error("BLUETOOTH_PERMISSION", "Allow Nearby devices for Eazy POS.", null)
         }
+    }
+
+    private fun openSunmiDrawer(result: MethodChannel.Result) {
+        val service = sunmiPrinter
+        if (service == null) {
+            result.success(false)
+            return
+        }
+        Thread {
+            try {
+                // Never insert a drawer request between a raster job and its cut.
+                synchronized(sunmiJobLock) { service.openDrawer(null) }
+                runOnUiThread { result.success(true) }
+            } catch (error: Exception) {
+                runOnUiThread { result.success(false) }
+            }
+        }.start()
     }
 
     private fun printBytes(call: MethodCall, result: MethodChannel.Result) {

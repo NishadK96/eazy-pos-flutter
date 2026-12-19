@@ -42,6 +42,9 @@ class AndroidBluetoothPrinter {
   static Future<bool> hasSunmiPrinter() async =>
       supported && await _channel.invokeMethod<bool>('hasSunmiPrinter') == true;
 
+  static Future<bool> openSunmiDrawer() async =>
+      supported && await _channel.invokeMethod<bool>('openSunmiDrawer') == true;
+
   static Future<List<Printer>> availablePrinters() async {
     if (!supported) return const [];
     final devices = await _channel.invokeListMethod<Map<Object?, Object?>>(

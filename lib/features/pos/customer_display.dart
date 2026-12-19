@@ -8,6 +8,7 @@ import '../../shared/models/entities.dart';
 import '../../shared/widgets/cash_tender_dialog.dart';
 import '../../core/localization/app_localizations.dart';
 import 'rear_customer_display.dart';
+import '../printers/application/android_bluetooth_printer.dart';
 
 const _customerDisplayKey = 'eazy_pos_customer_display_enabled';
 
@@ -170,20 +171,10 @@ class _CustomerDisplay extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF1F5F4),
-      bottomNavigationBar: canCalculateChange
-          ? SafeArea(
-              minimum: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Align(
-                alignment: AlignmentDirectional.centerEnd,
-                heightFactor: 1,
-                child: OutlinedButton.icon(
-                  onPressed: () => showCashChange(context, sale.total),
-                  icon: const Icon(Icons.calculate_outlined),
-                  label: Text(cashChangeLabel(context)),
-                ),
-              ),
-            )
-          : null,
+      bottomNavigationBar: _SaleActions(
+        total: sale.total,
+        canCalculateChange: canCalculateChange,
+      ),
       body: LayoutBuilder(
         builder: (context, constraints) {
           final isWide =
@@ -210,6 +201,61 @@ class _CustomerDisplay extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SaleActions extends StatefulWidget {
+  const _SaleActions({required this.total, required this.canCalculateChange});
+
+  final int total;
+  final bool canCalculateChange;
+
+  @override
+  State<_SaleActions> createState() => _SaleActionsState();
+}
+
+class _SaleActionsState extends State<_SaleActions> {
+  late final _sunmi = AndroidBluetoothPrinter.hasSunmiPrinter();
+  bool _opening = false;
+
+  Future<void> _openDrawer() async {
+    if (_opening) return;
+    setState(() => _opening = true);
+    await requestCashDrawer(context);
+    if (mounted) setState(() => _opening = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<bool>(
+    future: _sunmi,
+    builder: (context, snapshot) {
+      final showDrawer = snapshot.data == true;
+      if (!showDrawer && !widget.canCalculateChange) {
+        return const SizedBox.shrink();
+      }
+      return SafeArea(
+        minimum: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 10,
+          runSpacing: 4,
+          children: [
+            if (showDrawer)
+              FilledButton.icon(
+                onPressed: _opening ? null : _openDrawer,
+                icon: const Icon(Icons.point_of_sale_outlined),
+                label: Text(context.tr('Open Drawer')),
+              ),
+            if (widget.canCalculateChange)
+              OutlinedButton.icon(
+                onPressed: () => showCashChange(context, widget.total),
+                icon: const Icon(Icons.calculate_outlined),
+                label: Text(cashChangeLabel(context)),
+              ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _WideCustomerDisplay extends StatelessWidget {
