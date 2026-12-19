@@ -2,6 +2,7 @@ import 'package:eazy_pos/core/utils/money.dart';
 import 'package:eazy_pos/features/pos/customer_display.dart';
 import 'package:eazy_pos/features/pos/rear_customer_display.dart';
 import 'package:eazy_pos/shared/models/entities.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -120,8 +121,29 @@ void main() {
       expect(snapshot.arguments['items'], [
         {'name': 'Coffee', 'quantity': '1.5'},
       ]);
-      await showCustomerDisplay(navigator.currentState!, sale);
+      final bothEnabled = showCustomerDisplay(
+        navigator.currentState!,
+        sale,
+        offerCashChange: true,
+      );
+      await tester.pumpAndSettle();
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        expect(find.text('Your order'), findsOneWidget);
+        expect(find.text('Calculate change'), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pumpAndSettle();
+      } else {
+        expect(find.text('Your order'), findsNothing);
+      }
+      await bothEnabled;
+
+      // A rear-only configuration must never interrupt the cashier.
+      await tester.tap(find.widgetWithText(SwitchListTile, 'Customer display'));
+      await tester.pumpAndSettle();
+      final rearOnly = showCustomerDisplay(navigator.currentState!, sale);
+      await tester.pumpAndSettle();
       expect(find.text('Your order'), findsNothing);
+      await rearOnly;
 
       rearDisplay.complete(sale, arabic: false);
       rearDisplay.update(const [], 0, arabic: false);

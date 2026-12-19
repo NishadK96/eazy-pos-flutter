@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,10 +22,15 @@ Future<void> showCustomerDisplay(
   var showFrontDisplay = false;
   try {
     final preferences = await SharedPreferences.getInstance();
-    showFrontDisplay =
-        preferences.getBool(_customerDisplayKey) == true &&
-        !(preferences.getBool(rearCustomerDisplayKey) == true &&
-            await isRearCustomerDisplayShowing());
+    // Android's cashier summary and live customer-facing screen are
+    // independent. Preserve the existing Windows second-monitor behavior.
+    showFrontDisplay = preferences.getBool(_customerDisplayKey) == true;
+    if (showFrontDisplay &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.windows &&
+        preferences.getBool(rearCustomerDisplayKey) == true) {
+      showFrontDisplay = !await isRearCustomerDisplayShowing();
+    }
   } on Exception {
     // The cashier can still calculate change if display settings are unavailable.
   }

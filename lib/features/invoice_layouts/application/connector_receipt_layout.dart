@@ -216,7 +216,10 @@ class ConnectorReceiptLayout {
                       mainAxisSize: pw.MainAxisSize.min,
                       children: [
                         if (logo != null) ...[
-                          pw.Image(logo, width: _pt(19), height: _pt(_compact ? 10 : 16)),
+                          if (_compact)
+                            _anasLogo(logo, printable)
+                          else
+                            pw.Image(logo, width: _pt(19), height: _pt(16)),
                           pw.SizedBox(height: _pt(1.5)),
                         ],
                         widget,
@@ -248,6 +251,17 @@ class ConnectorReceiptLayout {
       _inlineImages.clear();
     }
   }
+
+  // Keep the Anas wordmark near three quarters of the 80 mm roll.
+  // Use the same box for the ERP image and the cached header fallback.
+  static pw.Widget _anasLogo(pw.ImageProvider image, double available) =>
+      pw.Center(
+        child: pw.SizedBox(
+          width: math.min(available, _pt(64)),
+          height: _pt(28),
+          child: pw.Image(image, fit: pw.BoxFit.contain),
+        ),
+      );
 
   pw.MemoryImage? _missingHeaderLogo() {
     bool hasLogo(Object? value) {
@@ -433,14 +447,16 @@ class ConnectorReceiptLayout {
             : math.min(inner, _pt(node['max_width_mm']));
         content = image == null
             ? pw.SizedBox()
+            : compactLogo
+            ? _anasLogo(image, maxWidth)
             : pw.Align(
                 alignment: _alignment(node['align']),
                 child: pw.SizedBox(
                   width: maxWidth,
-                  height: compactLogo ? math.min(imageHeight, _pt(14)) : imageHeight,
+                  height: imageHeight,
                   child: pw.Image(
                     image,
-                    fit: compactLogo ? pw.BoxFit.contain : switch (node['fit']) {
+                    fit: switch (node['fit']) {
                       'fill' => pw.BoxFit.fill,
                       'cover' => pw.BoxFit.cover,
                       'none' => pw.BoxFit.none,

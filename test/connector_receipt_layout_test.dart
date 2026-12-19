@@ -184,7 +184,7 @@ void main() {
     expect(String.fromCharCodes(pdf.take(5)), '%PDF-');
   });
 
-  test('Anas Android ticket shortens logo and gaps with QR present', () async {
+  test('Anas Android uses a 28 mm logo while keeping compact gaps and QR', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final spec = receipt(80)['local_render'] as Map<String, dynamic>;
@@ -214,8 +214,11 @@ void main() {
 
     final regular = await height(false);
     final compact = await height(true);
-    expect(regular - compact, greaterThan(45)); // PDF points, about 16 mm.
-    expect(compact, greaterThan(76 + 16)); // QR plus its quiet zone.
+    (layout['children'] as List).removeAt(0);
+    final withoutLogo = await height(true);
+    expect(compact - withoutLogo, closeTo(28 * 72 / 25.4, 0.1));
+    expect(compact, lessThan(regular));
+    expect(withoutLogo, greaterThan(76 + 16)); // QR plus its quiet zone.
   });
 
   test('Android reuses only matching provisional label pixels', () async {
