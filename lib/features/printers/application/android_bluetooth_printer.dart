@@ -13,6 +13,22 @@ class AndroidBluetoothPrinter {
   static const urlPrefix = 'bluetooth://';
   static const usbUrlPrefix = 'usb://';
   static const sunmiUrl = 'sunmi://built-in';
+  static const _sunmiRaster = MethodChannel('com.eazy.pos/sunmi_raster');
+  static Future<Uint8List?> _encodeSunmiPage(PdfRaster page, int width) async {
+    try {
+      return await _sunmiRaster.invokeMethod<Uint8List>('encode', {
+        'pixels': page.pixels,
+        'width': page.width,
+        'height': page.height,
+        'targetWidth': width,
+      });
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   static const _channel = MethodChannel('com.eazy.pos/bluetooth_printer');
 
   static bool get supported =>
@@ -76,6 +92,15 @@ class AndroidBluetoothPrinter {
     if (sunmi) onTiming?.call('sunmi PDF raster started');
     await for (final page in Printing.raster(pdf, dpi: 203)) {
       if (sunmi) onTiming?.call('sunmi raster page ${pages + 1} ready');
+      if (sunmi) {
+        final encoded = await _encodeSunmiPage(page, width);
+        if (encoded != null && encoded.isNotEmpty) {
+          output.add(encoded);
+          pages++;
+          onTiming?.call('sunmi raster page $pages encoded natively');
+          continue;
+        }
+      }
       final pixels = page.pixels;
       final raster = sunmi
           ? img.Image.fromBytes(

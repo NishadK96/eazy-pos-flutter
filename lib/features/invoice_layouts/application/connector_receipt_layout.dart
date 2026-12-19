@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:barcode/barcode.dart';
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform, kIsWeb;
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show SizedBox, WidgetSpan;
@@ -786,7 +786,9 @@ class ConnectorReceiptLayout {
       painter.layout(minWidth: width, maxWidth: width);
       if (painter.height <= 0) return pw.SizedBox();
       final recorder = ui.PictureRecorder();
-      final scale = anasThermal ? 5.0 : 3.0;
+      final direct = !kIsWeb && defaultTargetPlatform == TargetPlatform.android &&
+          _spec['contract'] == 'connector-provisional-layout';
+      final scale = direct ? 203 / PdfPageFormat.inch : (anasThermal ? 5.0 : 3.0);
       final canvas = Canvas(recorder)..scale(scale);
       painter.paint(canvas, Offset.zero);
       if (anasProductName) {
@@ -813,12 +815,11 @@ class ConnectorReceiptLayout {
         );
         try {
           final data = (await image.toByteData(
-            format: ui.ImageByteFormat.png,
+            format: direct ? ui.ImageByteFormat.rawStraightRgba : ui.ImageByteFormat.png,
           ))!;
+          final pixels = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
           return pw.Image(
-            pw.MemoryImage(
-              data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-            ),
+            direct ? _ReceiptPixels(pixels, image.width, image.height) : pw.MemoryImage(pixels),
             width: width,
             height: painter.height,
             fit: pw.BoxFit.fill,
@@ -833,4 +834,22 @@ class ConnectorReceiptLayout {
       painter.dispose();
     }
   }
+}
+
+class _ReceiptPixels extends pw.ImageProvider {
+  _ReceiptPixels(this.pixels, this.pixelWidth, this.pixelHeight)
+    : super(pixelWidth, pixelHeight, PdfImageOrientation.topLeft, null);
+
+  final Uint8List pixels;
+  final int pixelWidth;
+  final int pixelHeight;
+
+  @override
+  PdfImage buildImage(pw.Context context, {int? width, int? height}) =>
+      PdfImage(
+        context.document,
+        image: pixels,
+        width: pixelWidth,
+        height: pixelHeight,
+      );
 }

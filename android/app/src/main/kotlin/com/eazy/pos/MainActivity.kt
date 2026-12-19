@@ -16,6 +16,7 @@ import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.os.Build
+import io.flutter.plugin.common.StandardMethodCodec
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -79,6 +80,28 @@ class MainActivity : FlutterActivity() {
             sunmiBound = runCatching {
                 InnerPrinterManager.getInstance().bindService(this, sunmiCallback)
             }.getOrDefault(false)
+        }
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(
+            messenger,
+            "com.eazy.pos/sunmi_raster",
+            StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue(),
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "encode") {
+                result.notImplemented()
+            } else {
+                try {
+                    result.success(SunmiRasterEncoder.encode(
+                        requireNotNull(call.argument<ByteArray>("pixels")),
+                        requireNotNull(call.argument<Int>("width")),
+                        requireNotNull(call.argument<Int>("height")),
+                        requireNotNull(call.argument<Int>("targetWidth")),
+                    ))
+                } catch (error: Exception) {
+                    result.error("SUNMI_RASTER", "Unable to encode the receipt.", null)
+                }
+            }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "eazy_pos/sign_in_recovery")
             .setMethodCallHandler { call, result ->
