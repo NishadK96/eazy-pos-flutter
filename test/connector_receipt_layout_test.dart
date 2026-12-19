@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:eazy_pos/features/invoice_layouts/application/connector_receipt_layout.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 
 Map<String, dynamic> receipt(int width) {
   final design = 'sup-bilingual-aren-${width}mm';
@@ -182,6 +185,43 @@ void main() {
       offlineLogo: await loadReceiptAsset({'id': 'currency'}),
     ).pdf(loadReceiptAsset);
     expect(String.fromCharCodes(pdf.take(5)), '%PDF-');
+  });
+
+  test('Anas logo masks all four edges and ignores logo-only borders', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final spec = receipt(80)['local_render'] as Map<String, dynamic>;
+    spec['contract'] = 'connector-provisional-layout';
+    spec['assets'] = [
+      {'id': 'logo', 'kind': 'image', 'required': true},
+    ];
+    final ink = img.ColorRgb8(0, 0, 0);
+    final source = img.Image(width: 508, height: 240)
+      ..clear(img.ColorRgb8(255, 255, 255));
+    img.drawRect(source, x1: 0, y1: 0, x2: 507, y2: 239, color: ink);
+    img.fillRect(source, x1: 6, y1: 6, x2: 501, y2: 233, color: ink);
+    spec['layout'] = {
+      'type': 'box',
+      'border': {'style': 'solid', 'thickness_mm': 0.4},
+      'children': [
+        {'type': 'image', 'asset_id': 'logo', 'height_mm': 30},
+      ],
+    };
+    final pdf = await ConnectorReceiptLayout.provisional(
+      spec, anasThermal: true,
+    ).pdf((_) async => img.encodePng(source));
+    final raw = String.fromCharCodes(pdf);
+    final contents = RegExp(r'\bstream\r?\n').allMatches(raw).map((match) {
+      final end = raw.indexOf('endstream', match.end);
+      if (end < 0) return '';
+      try {
+        return String.fromCharCodes(zlib.decode(pdf.sublist(match.end, end)));
+      } on FormatException {
+        return '';
+      }
+    }).join();
+    expect(contents, contains('1 1 1 RG'));
+    expect(contents, isNot(contains('0 0 0 RG')));
   });
 
   test('Anas Android uses a 28 mm logo while keeping compact gaps and QR', () async {

@@ -259,9 +259,37 @@ class ConnectorReceiptLayout {
         child: pw.SizedBox(
           width: math.min(available, _pt(64)),
           height: _pt(28),
-          child: pw.Image(image, fit: pw.BoxFit.contain),
+          child: pw.CustomPaint(
+            child: pw.Image(image, fit: pw.BoxFit.contain),
+            foregroundPainter: (canvas, size) {
+              // Cover the actual fitted image boundary, including hairlines
+              // introduced when the PDF renderer samples the bitmap edges.
+              final w = image.width;
+              final h = image.height;
+              if (w == null || h == null || w <= 0 || h <= 0) return;
+              final scale = math.min(size.x / w, size.y / h);
+              final width = w * scale;
+              final height = h * scale;
+              final edge = _pt(0.30);
+              if (width <= 2 * edge || height <= 2 * edge) return;
+              canvas
+                ..saveContext()
+                ..setStrokeColor(PdfColors.white)
+                ..setLineWidth(edge * 2)
+                ..drawRect((size.x - width) / 2, (size.y - height) / 2, width, height)
+                ..strokePath()
+                ..restoreContext();
+            },
+          ),
         ),
       );
+
+  static bool _onlyLogo(_Json node) {
+    if (node['type'] == 'image') return node['asset_id'] == 'logo';
+    if (node['type'] != 'box' && node['type'] != 'stack') return false;
+    final children = _objects(node['children']).where((n) => n['type'] != 'spacer');
+    return children.isNotEmpty && children.every(_onlyLogo);
+  }
 
   pw.MemoryImage? _missingHeaderLogo() {
     bool hasLogo(Object? value) {
@@ -477,7 +505,7 @@ class ConnectorReceiptLayout {
         throw const FormatException('Unsupported receipt layout node.');
     }
     content = pw.Padding(padding: padding, child: content);
-    if (node['type'] == 'box') {
+    if (node['type'] == 'box' && !(_compact && _onlyLogo(node))) {
       final border = _object(node['border']);
       final specifiedLine = _pt(border['thickness_mm']);
       final line = _thermalOfflineFinish && specifiedLine > 0
