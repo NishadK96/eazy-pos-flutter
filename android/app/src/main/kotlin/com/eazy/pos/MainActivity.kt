@@ -83,6 +83,38 @@ class MainActivity : FlutterActivity() {
         }
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         registerCheckoutStorage(messenger, filesDir)
+        val diagnostics = getSharedPreferences("print_timings", MODE_PRIVATE)
+        MethodChannel(messenger, "com.eazy.pos/print_diagnostics",
+            StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "append" -> {
+                    val previous = diagnostics.getString("recent", "").orEmpty()
+                    val text = (call.arguments as String).take(1500) + "\n" + previous
+                    diagnostics.edit().putString("recent", text.lines().take(40).joinToString("\n")).apply()
+                    result.success(null)
+                }
+                "read" -> result.success(diagnostics.getString("recent", "").orEmpty())
+                "model" -> result.success(Build.MANUFACTURER + " " + Build.MODEL)
+                "clear" -> {
+                    diagnostics.edit().remove("recent").apply()
+                    result.success(null)
+                }
+                "share" -> runOnUiThread {
+                    try {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, call.arguments as String)
+                        }
+                        startActivity(Intent.createChooser(send, "Print diagnostics"))
+                        result.success(null)
+                    } catch (_: Exception) {
+                        result.error("SHARE_FAILED", "Unable to share", null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(
             messenger,
             "com.eazy.pos/sunmi_raster",

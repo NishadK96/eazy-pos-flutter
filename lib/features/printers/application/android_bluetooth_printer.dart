@@ -134,13 +134,21 @@ class AndroidBluetoothPrinter {
       if (!sunmi) ...[0x1d, 0x56, 0x00],
     ]);
     if (sunmi) onTiming?.call('sunmi service submission started');
+    final transport = sunmi ? 'SUNMI' : usb ? 'USB' : 'Bluetooth';
+    onTiming?.call('$transport submission');
+    try {
     final printed = await _channel.invokeMethod<bool>('printBytes', {
       'transport': sunmi ? 'sunmi' : (usb ? 'usb' : 'bluetooth'),
       'address': address,
       'bytes': output.takeBytes(),
     });
     if (sunmi) onTiming?.call('sunmi service submission returned');
+    onTiming?.call(printed == true ? '$transport accepted' : '$transport failed');
     return printed == true;
+    } catch (_) {
+      onTiming?.call('$transport failed');
+      rethrow;
+    }
   }
 
   /// Removes the unused fixed-height PDF area below the last visible element.

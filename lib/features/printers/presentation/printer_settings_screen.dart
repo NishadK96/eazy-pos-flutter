@@ -1,3 +1,4 @@
+import 'print_diagnostics_screen.dart';
 import 'package:flutter/material.dart' hide Text;
 import 'package:eazy_pos/shared/widgets/localized_text.dart';
 import 'package:flutter/foundation.dart';
@@ -39,6 +40,14 @@ class PrinterSettingsScreen extends ConsumerWidget {
                 builder: (context, constraints) => ListView(
                   padding: EdgeInsets.all(constraints.maxWidth < 600 ? 16 : 24),
                   children: [
+                    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                      Card(child: ListTile(
+                        leading: const Icon(Icons.timer_outlined),
+                        title: const Text('Print diagnostics'),
+                        subtitle: const Text('Review and share recent print timings'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PrintDiagnosticsScreen())),
+                      )),
                     _Header(
                       onPreview: () async {
                         try {

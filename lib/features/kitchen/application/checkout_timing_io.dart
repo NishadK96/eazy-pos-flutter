@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'print_diagnostics.dart';
 
 import 'package:flutter/foundation.dart';
 
@@ -9,6 +10,7 @@ bool get checkoutTimingEnabled =>
 
 void writeCheckoutTiming(String entry) {
   if (Platform.isAndroid) {
+    PrintDiagnostics.record(entry);
     debugPrint('EAZY_RECEIPT_TIMING $entry');
     return;
   }

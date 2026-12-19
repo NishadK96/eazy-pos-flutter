@@ -1,3 +1,5 @@
+import '../application/checkout_timing_stub.dart'
+    if (dart.library.io) '../application/checkout_timing_io.dart';
 import 'package:flutter/material.dart' as ui;
 import 'usb_ticket_guard.dart';
 import '../../printers/application/android_bluetooth_printer.dart';
@@ -556,22 +558,31 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
     }
     final attemptId = _attemptId(job);
     Future<void> submit(Future<void> Function() reserve) async {
+      final watch = Stopwatch()..start();
+      final stages = <String>['0ms online KOT start'];
+      void mark(String stage) => stages.add('${watch.elapsedMilliseconds}ms $stage');
       try {
         late Uint8List bytes;
         await Future.wait<void>([
           if (acknowledge) _status(job.id, 'printing', attemptId),
           _printDocument(job).then<void>((document) => bytes = document),
         ]);
+        mark('KOT document ready');
         await reserve();
         final printed = await PrinterDocumentService.printPdfBytes(
           bytes,
           name: 'Kitchen order ${job.transactionId} - ${job.printer.name}',
           printer: localPrinter,
+          onTiming: mark,
           format: PrinterDocumentService.kitchenFormat(job.template),
         );
         if (!printed)
           throw StateError('The printer rejected the kitchen ticket.');
+        mark('KOT accepted');
+        if(checkoutTimingEnabled) writeCheckoutTiming(stages.join(' | '));
       } catch (error) {
+        mark('KOT failed');
+        if(checkoutTimingEnabled) writeCheckoutTiming(stages.join(' | '));
         if (acknowledge) {
           await _reportFailure(job, attemptId, error.toString());
         }

@@ -796,11 +796,13 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
             ? preferred : null) ??
         await repository.load(locationId, documentType) ??
         OfflineTemplateCatalog.bundle(locationId, documentType);
+    onReceiptTiming?.call('QR start');
     final phaseOneQr = await _offlinePhaseOneQr(
       sale,
       locationId,
       onReceiptTiming: onReceiptTiming,
     );
+    onReceiptTiming?.call(phaseOneQr == null ? 'QR unavailable' : 'QR included');
     final anasThermal = !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.windows ||
             defaultTargetPlatform == TargetPlatform.android) &&

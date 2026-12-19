@@ -1,0 +1,116 @@
+import 'dart:async';
+import 'package:flutter/services.dart';
+
+class PrintDiagnostics {
+  static const channel = MethodChannel('com.eazy.pos/print_diagnostics');
+
+  // Only fixed labels, flags and elapsed milliseconds leave the print path.
+  static const stages = [
+    'payment selected',
+    'checkout path=offline',
+    'sequence start',
+    'sequence complete',
+    'queue write start',
+    'queue durable',
+    'sale saved offline',
+    'offline checkout ready',
+    'Send KOT tapped',
+    'online order saved',
+    'online printing returned',
+    'KOT start',
+    'KOT rendered',
+    'KOT accepted',
+    'KOT failed',
+    'provisional print started',
+    'Anas logo cache hit',
+    'Anas logo cache miss',
+    'Anas logo clustered 203dpi',
+    'QR start',
+    'QR included',
+    'QR unavailable',
+    'receipt rendered',
+    'sunmi PDF raster started',
+    'sunmi service submission started',
+    'sunmi service submission returned',
+    'printer accepted receipt',
+    'printing failed',
+    'sale confirmed',
+    'printer preparation started',
+    'invoice PDF ready',
+    'online KOT start',
+    'KOT document ready',
+    'USB submission',
+    'USB accepted',
+    'USB failed',
+    'SUNMI submission',
+    'SUNMI accepted',
+    'SUNMI failed',
+    'Bluetooth submission',
+    'Bluetooth accepted',
+    'Bluetooth failed',
+  ];
+  static String sanitize(String raw) {
+    final parts = <String>[];
+    if (raw.contains('offline KOT failed:')) return 'Offline KOT failed';
+    if (raw.contains('offline_qr_prepare ')) {
+      return raw.contains('result=cached')
+          ? 'QR seller cached'
+          : raw.contains('phase2_location')
+          ? 'QR Phase 2 location'
+          : raw.contains('zatca_status_')
+          ? 'QR status lookup failed'
+          : 'QR preparation incomplete';
+    }
+    for (final part in raw.split(' | ')) {
+      final match = RegExp(r'^(\d{1,9})ms (.+)').firstMatch(part);
+      if (match == null) continue;
+      final stage = match[2]!;
+      final ms = match[1];
+      for (final label in stages) {
+        if (stage == label ||
+            stage.startsWith('$label ') ||
+            stage.startsWith('$label;')) {
+          parts.add('${ms}ms $label');
+          break;
+        }
+      }
+      if (stage.startsWith('sunmi raster page ')) {
+        parts.add(
+          '${ms}ms SUNMI page ${stage.contains("encoded") ? "encoded" : "ready"}',
+        );
+      }
+      if (stage.startsWith('phase1_qr_reason=')) {
+        const reasons = [
+          'phase2_location',
+          'seller_identity_not_prepared',
+          'seller_vat_mismatch',
+          'sale_not_final',
+          'business_customer',
+          'location_missing',
+          'invalid_seller_identity_or_sale_totals',
+        ];
+        for (final r in reasons) {
+          if (stage == 'phase1_qr_reason=$r') parts.add('QR: $r');
+        }
+      }
+    }
+    final total = RegExp(
+      r'offline KOT accepted total=(\d{1,9})ms',
+    ).firstMatch(raw);
+    if (total != null) parts.add('${total[1]}ms KOT accepted');
+    return parts.join(' | ');
+  }
+
+  static void record(String raw) {
+    final entry = sanitize(raw);
+    if (entry.isEmpty) return;
+    unawaited(
+      channel
+          .invokeMethod<void>(
+            'append',
+            '${DateTime.now().toIso8601String()}  $entry',
+          )
+          .catchError((Object _) {}),
+    );
+  }
+}
