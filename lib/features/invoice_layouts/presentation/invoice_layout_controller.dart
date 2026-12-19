@@ -1082,7 +1082,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
               return printedLogo;
             }
             return bytes;
-          });
+          }, verifiedHashes: _verifiedProvisionalHashes, onTiming: onTiming);
     } catch (_) {
       return null;
     }

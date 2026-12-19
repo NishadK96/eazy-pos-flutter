@@ -1,6 +1,6 @@
-import 'dart:typed_data';
-
 import 'package:eazy_pos/features/invoice_layouts/application/connector_receipt_layout.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -182,6 +182,44 @@ void main() {
       offlineLogo: await loadReceiptAsset({'id': 'currency'}),
     ).pdf(loadReceiptAsset);
     expect(String.fromCharCodes(pdf.take(5)), '%PDF-');
+  });
+
+  test('Android reuses only matching provisional label pixels', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final spec = receipt(80)['local_render'] as Map<String, dynamic>;
+    spec['contract'] = 'connector-provisional-layout';
+    final layout = spec['layout'] as Map<String, dynamic>;
+    Future<bool> render(String label, double size) async {
+      layout['children'] = [
+        {
+          'type': 'text',
+          'size_pt': size,
+          'content': [
+            {'literal': label},
+          ],
+        },
+      ];
+      final events = <String>[];
+      final pdf = await ConnectorReceiptLayout.provisional(
+        spec,
+        anasThermal: true,
+      ).pdf(loadReceiptAsset, onTiming: events.add);
+      expect(String.fromCharCodes(pdf.take(5)), '%PDF-');
+      expect(events, containsAllInOrder([
+        'receipt assets ready',
+        'receipt layout ready',
+        'receipt PDF save started',
+      ]));
+      return events.contains('receipt text reused');
+    }
+
+    expect(await render('Total الإجمالي', 12), isFalse);
+    expect(await render('Total الإجمالي', 12), isTrue);
+    expect(await render('Total الإجمالي', 14), isFalse);
+    expect(await render('VAT الضريبة', 12), isFalse);
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    expect(await render('Total الإجمالي', 12), isFalse);
   });
 
   test('pending receipts and absent required assets cannot render', () async {

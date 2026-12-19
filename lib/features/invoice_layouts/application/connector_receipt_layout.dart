@@ -66,6 +66,8 @@ class ConnectorReceiptLayout {
   final bool _useSimplifiedHeading;
   final bool anasThermal;
   void Function(String)? onProductStyle;
+  static final _labels = _LabelCache();
+  int _labelHits = 0;
   final Uint8List? _offlineLogo;
   final _Json _receipt;
   final _Json _spec;
@@ -119,8 +121,11 @@ class ConnectorReceiptLayout {
   }
 
   Future<Uint8List> pdf(
-    Future<Uint8List?> Function(Map<String, dynamic>) loadAsset,
-  ) async {
+    Future<Uint8List?> Function(Map<String, dynamic>) loadAsset, {
+    Expando<String>? verifiedHashes,
+    void Function(String)? onTiming,
+  }) async {
+    _labelHits = 0;
     try {
       await Future.wait(
         _objects(_spec['assets']).map((asset) async {
@@ -135,7 +140,8 @@ class ConnectorReceiptLayout {
             return;
           }
           if (asset['kind'] == 'font') {
-            final family = 'Receipt-${sha256.convert(bytes)}';
+            final digest = verifiedHashes?[bytes] ?? sha256.convert(bytes).toString();
+            final family = 'Receipt-$digest';
             final loading = _fonts.putIfAbsent(family, () async {
               final loader = FontLoader(family)
                 ..addFont(Future.value(ByteData.sublistView(bytes)));
@@ -184,11 +190,14 @@ class ConnectorReceiptLayout {
         width - margins.horizontal,
       );
       if (printable <= 0) throw const FormatException('Invalid receipt width.');
+      onTiming?.call('receipt assets ready');
       final widget = await _draw(
         _object(_spec['layout']),
         printable,
         _object(_spec['values']),
       );
+      if (_labelHits > 0) onTiming?.call('receipt text reused');
+      onTiming?.call('receipt layout ready');
       final logo = _thermalOfflineFinish ? _missingHeaderLogo() : null;
       final document = pw.Document();
       document.addPage(
@@ -228,6 +237,7 @@ class ConnectorReceiptLayout {
           ),
         ),
       );
+      onTiming?.call('receipt PDF save started');
       return await document.save();
     } finally {
       for (final image in _inlineImages.values) {
@@ -783,18 +793,34 @@ class ConnectorReceiptLayout {
             },
     )..setPlaceholderDimensions(placeholders);
     try {
+      final direct = !kIsWeb && defaultTargetPlatform == TargetPlatform.android &&
+          _spec['contract'] == 'connector-provisional-layout';
+      final doubleStrike = anasThermal && !anasProductName && !anasDetail;
+      // Only retain fixed labels and product names. Never cache a sale,
+      // customer field, QR, inline image or PDF document across checkouts.
+      final cacheable = direct && images.isEmpty &&
+          tokens.every((t) => t['value'] == 'item.name' ||
+              (t.length == 1 && t['literal'] is String));
+      final key = cacheable
+          ? (painter.text!, width, painter.textDirection!, painter.textAlign, doubleStrike)
+          : null;
+      if (key != null) {
+        final cached = _labels.lookup(key);
+        if (cached != null) {
+          _labelHits++;
+          return cached.widget(width);
+        }
+      }
       painter.layout(minWidth: width, maxWidth: width);
       if (painter.height <= 0) return pw.SizedBox();
       final recorder = ui.PictureRecorder();
-      final direct = !kIsWeb && defaultTargetPlatform == TargetPlatform.android &&
-          _spec['contract'] == 'connector-provisional-layout';
       final scale = direct ? 203 / PdfPageFormat.inch : (anasThermal ? 5.0 : 3.0);
       final canvas = Canvas(recorder)..scale(scale);
       painter.paint(canvas, Offset.zero);
       if (anasProductName) {
         onProductStyle?.call('item.name ${pointSize}pt native bold single pass');
         onProductStyle = null;
-      } else if (anasThermal && !anasDetail) {
+      } else if (doubleStrike) {
         painter.paint(canvas, const Offset(0.18, 0));
       }
       final boxes = painter.inlinePlaceholderBoxes ?? [];
@@ -818,6 +844,11 @@ class ConnectorReceiptLayout {
             format: direct ? ui.ImageByteFormat.rawStraightRgba : ui.ImageByteFormat.png,
           ))!;
           final pixels = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+          if (key != null) {
+            final label = _Label(pixels, image.width, image.height, painter.height);
+            _labels.store(key, label);
+            return label.widget(width);
+          }
           return pw.Image(
             direct ? _ReceiptPixels(pixels, image.width, image.height) : pw.MemoryImage(pixels),
             width: width,
@@ -833,6 +864,47 @@ class ConnectorReceiptLayout {
     } finally {
       painter.dispose();
     }
+  }
+}
+
+// TextSpan equality includes the resolved text, font digests and styles.
+typedef _LabelKey = (InlineSpan, double, TextDirection, TextAlign, bool);
+
+class _Label {
+  _Label(this.bytes, this.width, this.height, this.points);
+  final Uint8List bytes;
+  final int width;
+  final int height;
+  final double points;
+
+  // Image providers hold document-specific PDF references.
+  pw.Widget widget(double available) => pw.Image(
+    _ReceiptPixels(bytes, width, height),
+    width: available,
+    height: points,
+    fit: pw.BoxFit.fill,
+  );
+}
+
+class _LabelCache {
+  static const _limit = 2 * 1024 * 1024;
+  final _entries = <_LabelKey, _Label>{};
+  int _bytes = 0;
+
+  _Label? lookup(_LabelKey key) {
+    final value = _entries.remove(key);
+    if (value != null) _entries[key] = value;
+    return value;
+  }
+
+  void store(_LabelKey key, _Label value) {
+    final size = value.bytes.lengthInBytes;
+    if (size > _limit || _entries.containsKey(key)) return;
+    while (_bytes + size > _limit || _entries.length >= 96) {
+      _bytes -= _entries.remove(_entries.keys.first)!.bytes.lengthInBytes;
+    }
+    _entries[key] = value;
+    _bytes += size;
   }
 }
 
