@@ -184,6 +184,40 @@ void main() {
     expect(String.fromCharCodes(pdf.take(5)), '%PDF-');
   });
 
+  test('Anas Android ticket shortens logo and gaps with QR present', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final spec = receipt(80)['local_render'] as Map<String, dynamic>;
+    spec['contract'] = 'connector-provisional-layout';
+    spec['assets'] = [
+      ...spec['assets'] as List,
+      {'id': 'logo', 'kind': 'image', 'required': true},
+    ];
+    final layout = spec['layout'] as Map<String, dynamic>;
+    layout['children'] = [
+      {'type': 'image', 'asset_id': 'logo', 'height_mm': 30, 'align': 'center'},
+      {'type': 'spacer', 'height_mm': 5},
+      (layout['children'] as List).first,
+    ];
+    Future<double> height(bool anas) async {
+      final pdf = await ConnectorReceiptLayout.provisional(
+        spec,
+        anasThermal: anas,
+        phaseOneQr: 'c2FuaXRpemVkLWZpc2NhbC1wYXlsb2Fk',
+      ).pdf((asset) => loadReceiptAsset(
+        asset['id'] == 'logo' ? {'id': 'currency'} : asset,
+      ));
+      final box = RegExp(r'/MediaBox\s*\[\s*0\s+0\s+[\d.]+\s+([\d.]+)')
+          .firstMatch(String.fromCharCodes(pdf))!;
+      return double.parse(box[1]!);
+    }
+
+    final regular = await height(false);
+    final compact = await height(true);
+    expect(regular - compact, greaterThan(45)); // PDF points, about 16 mm.
+    expect(compact, greaterThan(76 + 16)); // QR plus its quiet zone.
+  });
+
   test('Android reuses only matching provisional label pixels', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);

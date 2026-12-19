@@ -1502,17 +1502,15 @@ class PrinterDocumentService {
     );
     final metadata = offlineMetadata ?? _htmlClassText(job.htmlContent, 'kitchen-order__meta');
     final foodPreparation = job.template == 'food_preparation';
+    final compact = job.template == 'thermal' && job.id == 'offline';
+    final reference = invoiceNumber.isEmpty ? '#${job.transactionId}' : invoiceNumber;
     document.addPage(
       pw.MultiPage(
         pageFormat: format,
         theme: theme,
-        margin: pw.EdgeInsets.all(
-          job.template == 'a4'
-              ? 32
-              : isOfflineDemo
-              ? 7
-              : 10,
-        ),
+        margin: compact
+            ? const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4)
+            : pw.EdgeInsets.all(job.template == 'a4' ? 32 : isOfflineDemo ? 7 : 10),
         build: (_) => [
           if (business.isNotEmpty)
             PdfFonts.text(
@@ -1531,6 +1529,12 @@ class PrinterDocumentService {
                 fontWeight: pw.FontWeight.bold,
               ),
             ),
+          if (compact)
+            pw.Text(
+              'KOT  $reference',
+              style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold),
+            )
+          else ...[
           pw.Text(
             'KITCHEN ORDER',
             textAlign: foodPreparation
@@ -1547,7 +1551,7 @@ class PrinterDocumentService {
           ),
           pw.SizedBox(height: 4),
           pw.Text(
-            invoiceNumber.isEmpty ? '#${job.transactionId}' : invoiceNumber,
+            reference,
             textAlign: foodPreparation
                 ? pw.TextAlign.left
                 : pw.TextAlign.center,
@@ -1562,7 +1566,8 @@ class PrinterDocumentService {
               fontWeight: pw.FontWeight.bold,
             ),
           ),
-          pw.Divider(borderStyle: pw.BorderStyle.dashed),
+          ],
+          pw.Divider(height: compact ? 6 : null, borderStyle: pw.BorderStyle.dashed),
           if (metadata.isNotEmpty) ...[
             for (final line in metadata.split('\n'))
               if (line.trim().isNotEmpty)
@@ -1572,9 +1577,9 @@ class PrinterDocumentService {
                   textAlign: pw.TextAlign.center,
                   crossAxisAlignment: pw.CrossAxisAlignment.center,
                 ),
-            pw.Divider(borderStyle: pw.BorderStyle.dashed),
+            pw.Divider(height: compact ? 6 : null, borderStyle: pw.BorderStyle.dashed),
           ],
-          for (final item in job.items) ...[
+          for (final (index, item) in job.items.indexed) ...[
             pw.Row(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
@@ -1679,9 +1684,10 @@ class PrinterDocumentService {
                 'Staff: ${item.serviceStaff}',
                 style: pw.TextStyle(fontSize: baseSize - 1),
               ),
-            pw.Divider(),
+            if (!compact || index + 1 < job.items.length)
+              pw.Divider(height: compact ? 6 : null),
           ],
-          pw.Text(
+          if (!compact) pw.Text(
             'Printer: ${job.printer.name} · Job ${job.id}',
             textAlign: pw.TextAlign.center,
             style: pw.TextStyle(fontSize: baseSize - 2),

@@ -29,6 +29,7 @@ import java.util.UUID
 class MainActivity : FlutterActivity() {
     private var rearDisplay: RearDisplayController? = null
     private var sunmiPrinter: SunmiPrinterService? = null
+    private val sunmiJobLock = Any()
     private var sunmiBound = false
     private val sunmiCallback = object : InnerPrinterCallback() {
         override fun onConnected(service: SunmiPrinterService) {
@@ -231,7 +232,20 @@ class MainActivity : FlutterActivity() {
             }
             Thread {
                 try {
-                    service.sendRAWData(bytes, null)
+                    synchronized(sunmiJobLock) {
+                        service.sendRAWData(bytes, null)
+                        // The T2 has a cutter. Keep the cut adjacent to this job,
+                        // after all raster blocks and the existing paper feed.
+                        if (Build.MODEL.trim().equals("T2", ignoreCase = true)) {
+                            try {
+                                service.cutPaper(null)
+                            } catch (error: Exception) {
+                                // The printer already accepted the sale or KOT.
+                                // A cutter fault must never trigger a duplicate.
+                                android.util.Log.w("EazyPOS", "T2 cut request failed", error)
+                            }
+                        }
+                    }
                     runOnUiThread { result.success(true) }
                 } catch (error: Exception) {
                     runOnUiThread { result.error("SUNMI_PRINT", error.message, null) }

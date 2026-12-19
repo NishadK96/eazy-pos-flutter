@@ -65,6 +65,8 @@ class ConnectorReceiptLayout {
   final String? _phaseOneQr;
   final bool _useSimplifiedHeading;
   final bool anasThermal;
+  bool get _compact => anasThermal && !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android;
   void Function(String)? onProductStyle;
   static final _labels = _LabelCache();
   int _labelHits = 0;
@@ -176,7 +178,7 @@ class ConnectorReceiptLayout {
         }
       }
       final paper = _object(_spec['paper']);
-      final original = _edges(paper['margins_mm']);
+      final original = _edges(paper['margins_mm'], compact: _compact);
       // Match the POS80ENG printable area before laying out text, so the
       // driver never needs to shrink a finished bitmap to clear the right edge.
       final margins = anasThermal && defaultTargetPlatform == TargetPlatform.windows
@@ -214,12 +216,12 @@ class ConnectorReceiptLayout {
                       mainAxisSize: pw.MainAxisSize.min,
                       children: [
                         if (logo != null) ...[
-                          pw.Image(logo, width: _pt(19), height: _pt(16)),
+                          pw.Image(logo, width: _pt(19), height: _pt(_compact ? 10 : 16)),
                           pw.SizedBox(height: _pt(1.5)),
                         ],
                         widget,
                         if (_phaseOneQr != null) ...[
-                          pw.SizedBox(height: 8),
+                          pw.SizedBox(height: _compact ? 2 : 8),
                           pw.Padding(
                             padding: const pw.EdgeInsets.all(8),
                             child: pw.BarcodeWidget(
@@ -270,13 +272,14 @@ class ConnectorReceiptLayout {
     }
   }
 
-  static pw.EdgeInsets _edges(Object? value) {
+  static pw.EdgeInsets _edges(Object? value, {bool compact = false}) {
     final edges = _object(value);
+    double vertical(Object? mm) => _pt(mm) * (compact ? 0.45 : 1.0);
     return pw.EdgeInsets.fromLTRB(
       _pt(edges['left']),
-      _pt(edges['top']),
+      vertical(edges['top']),
       _pt(edges['right']),
-      _pt(edges['bottom']),
+      vertical(edges['bottom']),
     );
   }
 
@@ -319,7 +322,8 @@ class ConnectorReceiptLayout {
             _present(_value(scope, condition['absent']))) {
       return pw.SizedBox();
     }
-    final specifiedPadding = _edges(node['padding_mm']);
+    final tighten = _compact && node['type'] != 'qr' && node['type'] != 'barcode';
+    final specifiedPadding = _edges(node['padding_mm'], compact: tighten);
     // Keep the amounts and right-aligned labels clear of the printed border.
     final padding = _thermalOfflineFinish && node['type'] == 'box'
         ? pw.EdgeInsets.fromLTRB(
@@ -329,7 +333,7 @@ class ConnectorReceiptLayout {
             math.max(specifiedPadding.bottom, _pt(0.8)),
           )
         : specifiedPadding;
-    final margin = _edges(node['margin_mm']);
+    final margin = _edges(node['margin_mm'], compact: tighten);
     final inner = width - padding.horizontal - margin.horizontal;
     if (inner <= 0) throw const FormatException('Invalid receipt node width.');
     pw.Widget content;
@@ -345,7 +349,7 @@ class ConnectorReceiptLayout {
           children: await Future.wait(
             ordered.map((cell) async {
               final size = inner * _mm(cell['width_pct']) / 100;
-              final inset = _edges(cell['padding_mm']);
+              final inset = _edges(cell['padding_mm'], compact: _compact);
               final children = _objects(cell['children'])
                   .map(
                     (child) => <String, dynamic>{
@@ -416,10 +420,14 @@ class ConnectorReceiptLayout {
       case 'spacer':
         final height = _pt(node['height_mm']);
         content = pw.SizedBox(
-          height: _isSimpleOffline ? math.min(height, _pt(3.2)) : height,
+          height: _compact
+              ? math.min(height * 0.45, _pt(1.2))
+              : _isSimpleOffline ? math.min(height, _pt(3.2)) : height,
         );
       case 'image':
         final image = _pdfImages[node['asset_id']];
+        final compactLogo = _compact && node['asset_id'] == 'logo';
+        final imageHeight = _pt(node['height_mm']);
         final maxWidth = node['max_width_mm'] == null
             ? inner
             : math.min(inner, _pt(node['max_width_mm']));
@@ -429,10 +437,10 @@ class ConnectorReceiptLayout {
                 alignment: _alignment(node['align']),
                 child: pw.SizedBox(
                   width: maxWidth,
-                  height: _pt(node['height_mm']),
+                  height: compactLogo ? math.min(imageHeight, _pt(14)) : imageHeight,
                   child: pw.Image(
                     image,
-                    fit: switch (node['fit']) {
+                    fit: compactLogo ? pw.BoxFit.contain : switch (node['fit']) {
                       'fill' => pw.BoxFit.fill,
                       'cover' => pw.BoxFit.cover,
                       'none' => pw.BoxFit.none,
@@ -775,7 +783,9 @@ class ConnectorReceiptLayout {
         style: TextStyle(
           color: Color(_thermalOfflineFinish ? 0xff000000 : 0xff000000 | color),
           fontSize: pointSize,
-          height: _mm(_typography['line_height']),
+          height: _compact
+              ? math.min(_mm(_typography['line_height']), 1.20)
+              : _mm(_typography['line_height']),
         ),
       ),
       textDirection: node['direction'] == 'rtl'
