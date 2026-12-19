@@ -1,9 +1,38 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'package:eazy_pos/features/invoice_layouts/application/receipt_logo_raster.dart';
+import 'package:pdf/pdf.dart';
 import 'package:eazy_pos/features/invoice_layouts/application/receipt_logo_dither.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  test('SUNMI removes inset hairlines only beside the fitted logo', () {
+    const width = 640;
+    const height = 900;
+    const pt = 72 / 203;
+    final pixels = Uint8List(width * height * 4)..fillRange(0, width * height * 4, 255);
+    int offset(int x, int y) => (y * width + x) * 4;
+    void ink(int x, int y) {
+      final i = offset(x, y);
+      pixels.fillRange(i, i + 3, 0);
+    }
+    for (var y = 100; y < 320; y++) {
+      ink(71, y);
+      ink(568, y);
+      if (y > 210) ink(561, y);
+    }
+    ink(568, 500);
+    clearLogoHairlines(pixels, width, height,
+        PdfRect(66 * pt, 580 * pt, 508 * pt, 220 * pt));
+    for (var y = 100; y < 320; y++) {
+      expect(pixels[offset(71, y)], 255);
+      expect(pixels[offset(568, y)], 255);
+      if (y > 210) expect(pixels[offset(561, y)], 0);
+    }
+    expect(pixels[offset(568, 500)], 0);
+  });
+
   test('Anas profile requires the business, layout, design and width', () {
     Map<String, dynamic> manifest(
       Object id, {

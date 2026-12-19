@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:eazy_pos/features/invoice_layouts/application/connector_receipt_layout.dart';
+import 'package:eazy_pos/features/invoice_layouts/application/receipt_logo_raster.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
@@ -210,6 +211,10 @@ void main() {
     final pdf = await ConnectorReceiptLayout.provisional(
       spec, anasThermal: true,
     ).pdf((_) async => img.encodePng(source));
+    final bounds = receiptLogoBounds[pdf]!;
+    expect(bounds.left, greaterThan(0));
+    expect(bounds.bottom, greaterThan(0));
+    expect(bounds.right, lessThan(80 * 72 / 25.4));
     final raw = String.fromCharCodes(pdf);
     final contents = RegExp(r'\bstream\r?\n').allMatches(raw).map((match) {
       final end = raw.indexOf('endstream', match.end);

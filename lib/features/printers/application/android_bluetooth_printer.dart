@@ -6,6 +6,8 @@ import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 
+import '../../invoice_layouts/application/receipt_logo_raster.dart';
+
 /// Classic Bluetooth SPP printing for paired ESC/POS receipt printers.
 /// The Android side owns the socket; this side renders the existing PDF receipt
 /// so online and offline invoices use the same layout and RTL fonts.
@@ -96,6 +98,10 @@ class AndroidBluetoothPrinter {
     await for (final page in Printing.raster(pdf, dpi: 203)) {
       if (sunmi) onTiming?.call('sunmi raster page ${pages + 1} ready');
       if (sunmi) {
+        final bounds = receiptLogoBounds[pdf];
+        if (pages == 0 && bounds != null) {
+          clearLogoHairlines(page.pixels, page.width, page.height, bounds);
+        }
         final encoded = await _encodeSunmiPage(page, width);
         if (encoded != null && encoded.isNotEmpty) {
           output.add(encoded);

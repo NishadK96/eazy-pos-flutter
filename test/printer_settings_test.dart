@@ -222,6 +222,7 @@ void main() {
           KitchenJobItem(
             productName: 'بطاطس كبير',
             quantity: 1,
+            note: 'Jubn koduthal',
             modifiers: [
               KitchenJobItem(productName: 'بدون مايونيز', quantity: 1),
               KitchenJobItem(productName: 'بدون سلطة', quantity: 1),

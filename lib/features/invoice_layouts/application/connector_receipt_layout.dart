@@ -10,6 +10,8 @@ import 'package:flutter/widgets.dart' show SizedBox, WidgetSpan;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import 'receipt_logo_raster.dart';
+
 typedef _Json = Map<String, dynamic>;
 
 class ConnectorReceiptLayout {
@@ -243,7 +245,9 @@ class ConnectorReceiptLayout {
         ),
       );
       onTiming?.call('receipt PDF save started');
-      return await document.save();
+      final bytes = await document.save();
+      if (_logoBounds != null) receiptLogoBounds[bytes] = _logoBounds;
+      return bytes;
     } finally {
       for (final image in _inlineImages.values) {
         image.dispose();
@@ -254,7 +258,9 @@ class ConnectorReceiptLayout {
 
   // Keep the Anas wordmark near three quarters of the 80 mm roll.
   // Use the same box for the ERP image and the cached header fallback.
-  static pw.Widget _anasLogo(pw.ImageProvider image, double available) =>
+  PdfRect? _logoBounds;
+
+  pw.Widget _anasLogo(pw.ImageProvider image, double available) =>
       pw.Center(
         child: pw.SizedBox(
           width: math.min(available, _pt(64)),
@@ -270,6 +276,13 @@ class ConnectorReceiptLayout {
               final scale = math.min(size.x / w, size.y / h);
               final width = w * scale;
               final height = h * scale;
+              final origin = canvas.getTransform().getTranslation();
+              _logoBounds = PdfRect(
+                origin.x + (size.x - width) / 2,
+                origin.y + (size.y - height) / 2,
+                width,
+                height,
+              );
               final edge = _pt(0.30);
               if (width <= 2 * edge || height <= 2 * edge) return;
               canvas

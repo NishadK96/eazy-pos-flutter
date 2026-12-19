@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show Matrix4;
 import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -1583,22 +1584,29 @@ class PrinterDocumentService {
             pw.Row(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
-                pw.SizedBox(
-                  width: isLarge ? 48 : 35,
-                  child: pw.Text(
-                    '${_quantity(item.quantity)}×',
-                    style: pw.TextStyle(
-                      fontSize: baseSize + 2,
-                      fontWeight: pw.FontWeight.bold,
+                if (!compact)
+                  pw.SizedBox(
+                    width: isLarge ? 48 : 35,
+                    child: pw.Text(
+                      '${_quantity(item.quantity)}×',
+                      style: pw.TextStyle(
+                        fontSize: baseSize + 2,
+                        fontWeight: pw.FontWeight.bold,
+                      ),
                     ),
                   ),
-                ),
                 pw.Expanded(
                   child: pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    crossAxisAlignment: compact
+                        ? pw.CrossAxisAlignment.end
+                        : pw.CrossAxisAlignment.start,
                     children: [
                       PdfFonts.bilingual(
                         item.productName,
+                        textAlign: compact ? pw.TextAlign.right : null,
+                        crossAxisAlignment: compact
+                            ? pw.CrossAxisAlignment.end
+                            : pw.CrossAxisAlignment.start,
                         style: pw.TextStyle(
                           fontSize: baseSize + 2,
                           fontWeight: pw.FontWeight.bold,
@@ -1607,6 +1615,7 @@ class PrinterDocumentService {
                       if (item.variation?.trim().isNotEmpty == true)
                         PdfFonts.bilingual(
                           item.variation!.trim(),
+                          textAlign: compact ? pw.TextAlign.right : null,
                           style: pw.TextStyle(
                             fontSize: baseSize + 1,
                             fontWeight: pw.FontWeight.bold,
@@ -1615,30 +1624,38 @@ class PrinterDocumentService {
                     ],
                   ),
                 ),
+                if (compact)
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(left: 4),
+                    child: pw.Text(
+                      'x ${_quantity(item.quantity)}',
+                      style: pw.TextStyle(
+                        fontSize: baseSize + 2,
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                    ),
+                  ),
               ],
             ),
             if (item.note?.trim().isNotEmpty == true)
-              pw.Container(
-                margin: const pw.EdgeInsets.only(top: 3, left: 6),
-                padding: const pw.EdgeInsets.all(5),
-                decoration: pw.BoxDecoration(border: pw.Border.all(width: .8)),
-                child: pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+              pw.Padding(
+                padding: const pw.EdgeInsets.fromLTRB(6, 2, 14, 3),
+                child: pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
                   children: [
-                    pw.Text(
-                      'NOTE',
-                      style: pw.TextStyle(
-                        fontSize: baseSize,
-                        fontWeight: pw.FontWeight.bold,
+                    pw.Expanded(
+                      child: pw.Transform(
+                        transform: Matrix4.identity()..setEntry(0, 1, 0.16),
+                        alignment: pw.Alignment.center,
+                        child: PdfFonts.text(
+                          item.note!.trim(),
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(fontSize: baseSize + 2),
+                        ),
                       ),
                     ),
-                    PdfFonts.bilingual(
-                      item.note!.trim(),
-                      style: pw.TextStyle(
-                        fontSize: baseSize,
-                        fontWeight: pw.FontWeight.bold,
-                      ),
-                    ),
+                    pw.SizedBox(width: 5),
+                    pw.Text('***', style: pw.TextStyle(fontSize: baseSize + 2)),
                   ],
                 ),
               ),
