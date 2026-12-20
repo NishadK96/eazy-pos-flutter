@@ -1,3 +1,4 @@
+import '../application/offline_kitchen_routes.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -611,20 +612,30 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     final localKot = !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.windows ||
             defaultTargetPlatform == TargetPlatform.android) &&
-        isAnasKitchen(offline?.context?.businessId, locationId) &&
         status == 'final' && printKitchenTicketOnSync;
-    final printer = localKot
-        ? ref.read(printerControllerProvider).kitchenPrinter(anasKotPrinterId)
-        : null;
+    final owner = offline?.context;
+    final lines = _lines.values.toList(growable: false);
+    final tickets = <OfflineTicket>[];
+    if (localKot && owner != null) {
+      final cache = OfflineKitchenRoutes(owner.businessId, owner.userId, locationId);
+      final routes = isAnasKitchen(owner.businessId, locationId)
+          ? const [KitchenPrinterRoute(id: 'anas', scope: 'all_categories',
+              printer: KitchenErpPrinter(id: anasKotPrinterId, name: 'KITCHEN KOT'),
+              priority: 0, isActive: true)]
+          : await cache.read();
+      if (!mounted) throw const ApiException('Order was not saved.');
+      tickets.addAll(cache.plan(routes, lines, ref.read(printerControllerProvider).kitchenPrinter));
+    }
     var reserved = false;
     final sale = await ref
         .read(offlinePosControllerProvider.notifier)
         .queueKitchenOrder(
           onSaveTiming: onSaveTiming,
-          onLocalKotReserved: printer == null ? null : () => reserved = true,
+          localKotOwner: owner == null ? null : (owner.businessId, owner.userId),
+          onLocalKotReserved: tickets.isEmpty ? null : () => reserved = true,
           locationId: locationId,
           customer: customer,
-          lines: _lines.values.toList(growable: false),
+          lines: lines,
           clientTransactionId: _pendingClientTransactionId!,
           saleNote: _composedSaleNote(),
           status: status,
@@ -637,8 +648,10 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           printKitchenTicketOnSync: printKitchenTicketOnSync,
         );
     onSaveTiming?.call('sale saved offline');
-    if (reserved && printer != null) {
-      final job = anasOfflineKot(sale);
+    for (final ticket in tickets) {
+      if (!reserved) break;
+      final printer = ticket.printer;
+      final job = ticket.job(sale);
       while (true) {
         try {
           final kotWatch = Stopwatch()..start();
@@ -692,8 +705,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     if (resetOrder && status == 'final') await _showCustomerOrder(sale);
     if (!mounted) return sale;
     if (reserved) return sale;
-    if (localKot && printer == null) {
-      _show('Order saved. Pair KITCHEN KOT in Printer settings. Ticket deferred until sync.');
+    if (localKot && tickets.isEmpty) {
+      _show('Order saved. Kitchen ticket pending sync. Check kitchen routes online and pair each kitchen printer in Printer settings.');
       return sale;
     }
     if (offline?.isMoyasirVan1 == true && status == 'final') {

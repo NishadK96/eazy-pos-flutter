@@ -303,6 +303,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     String? cashRegisterId,
     bool printKitchenTicketOnSync = true,
     void Function()? onLocalKotReserved,
+    (String, String)? localKotOwner,
     void Function(String)? onSaveTiming,
   }) async {
     final current = state.asData?.value ?? await future;
@@ -346,7 +347,9 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     // sale. Never convert a previously queued final order on an edit.
     final previous = existingIndex < 0 ? null : current.queue[existingIndex];
     final localKot = onLocalKotReserved != null &&
-        context.businessId == '70' && locationId == '74' &&
+        previous?.payload['_local_kot'] != true &&
+        (localKotOwner == (context.businessId, context.userId) ||
+            (localKotOwner == null && context.businessId == '70' && locationId == '74')) &&
         status == 'final' && printKitchenTicketOnSync &&
         (previous == null || (previous.payload['sell'] as Map?)?['status'] == 'draft');
     // Printed reference only. Keep the full transaction ID for ERP.

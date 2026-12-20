@@ -1,3 +1,6 @@
+import 'package:eazy_pos/features/kitchen/application/offline_kitchen_routes.dart';
+import 'package:eazy_pos/features/kitchen/domain/kitchen_entities.dart';
+import 'package:printing/printing.dart' show Printer;
 import 'dart:convert';
 import 'package:eazy_pos/features/kitchen/application/anas_offline_kot.dart';
 import 'package:eazy_pos/features/printers/application/printer_document_service.dart';
@@ -160,6 +163,54 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('offline routes isolate users, group stations and defer incomplete orders', () async {
+    final cache = OfflineKitchenRoutes('7','3','1');
+    KitchenPrinterRoute route(String id) => KitchenPrinterRoute(
+      id:id, scope:'category', category:KitchenCategoryOption(id:id,name:id),
+      printer:KitchenErpPrinter(id:id,name:id), priority:0,isActive:true);
+    await cache.save([route('a'),route('b')], 'thermal');
+    expect(await OfflineKitchenRoutes('8','3','1').read(),isEmpty);
+    expect(await OfflineKitchenRoutes('7','4','1').read(),isEmpty);
+    expect(await OfflineKitchenRoutes('7','3','2').read(),isEmpty);
+    final routes = await cache.read();
+    CartLine line(String id) => CartLine(product:Product(id:id,variationId:id,
+      name:id,sku:id,barcode:'',categoryId:id,purchasePrice:0,sellingPrice:100,
+      stock:1,minimumStock:0));
+    Printer device(String id) => Printer(url:id,name:id);
+    final lines = [line('a'),line('b'),line('a')];
+    final tickets = cache.plan(routes,lines,device);
+    expect(tickets.map((t)=>t.lines.length),[2,1]);
+    expect(cache.plan(routes,lines,(id)=>id=='a'?device(id):null),isEmpty);
+    expect(cache.plan(routes,[line('c')],device),isEmpty);
+    await cache.save([], 'thermal');
+    expect(await cache.read(),isEmpty);
+  });
+
+  test('another business reserves a local KOT once and syncs only the sale', () async {
+    final api = _OfflineApi();
+    final c = _container(api);
+    addTearDown(c.dispose);
+    await c.read(offlinePosControllerProvider.future);
+    final ctrl = c.read(offlinePosControllerProvider.notifier);
+    await ctrl.prepare(locationId:'1',cashRegisterId:'12');
+    const product = Product(id:'88',variationId:'91',name:'Coffee',sku:'coffee',
+        barcode:'',categoryId:'',purchasePrice:0,sellingPrice:100,stock:1,minimumStock:0);
+    var tickets = 0;
+    final sale = await ctrl.queueKitchenOrder(
+      locationId:'1',customer:const Customer(id:'1',name:'Walk-in',phone:''),
+      lines:[CartLine(product:product)],clientTransactionId:'other-local',
+      saleNote:'Takeaway',status:'final',paymentMethod:'cash',
+      localKotOwner: ('7','3'),onLocalKotReserved: () {tickets++;});
+    expect(tickets,1);
+    expect(sale.offlinePrintRef,isNull);
+    final restarted = _container(api);
+    addTearDown(restarted.dispose);
+    final stored = await restarted.read(offlinePosControllerProvider.future);
+    expect(stored.queue.single.payload['_skip_kitchen_print'],true);
+    await restarted.read(offlinePosControllerProvider.notifier).syncNow();
+    expect(api.kitchenSales,hasLength(1));
+    expect(restarted.read(offlinePosControllerProvider).requireValue.queue.single.status,'synchronized');
+  });
   test('Anas reserves one offline KOT before printing and skips it after restart', () async {
     final api = _OfflineApi();
     final context = OfflinePosContext(id:'anas',locationId:'74',cashRegisterId:'12',

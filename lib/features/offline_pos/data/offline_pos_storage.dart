@@ -198,6 +198,7 @@ class OfflinePosStorage {
             'sku': product.sku,
             'barcode': product.barcode,
             'category_id': product.categoryId,
+            'sub_category_id': product.editDetails?.subCategoryId,
             'purchase_price': product.purchasePrice,
             'selling_price': product.sellingPrice,
             'stock': product.stock,
@@ -288,6 +289,8 @@ class OfflinePosStorage {
             nameAr: '${item['name_ar'] ?? ''}',
             sku: '${item['sku'] ?? ''}',
             barcode: '${item['barcode'] ?? ''}',
+            editDetails: item['sub_category_id'] == null ? null
+                : ProductEditDetails(subCategoryId: item['sub_category_id'].toString()),
             categoryId: '${item['category_id'] ?? ''}',
             purchasePrice: (item['purchase_price'] as num?)?.toInt() ?? 0,
             sellingPrice: (item['selling_price'] as num?)?.toInt() ?? 0,

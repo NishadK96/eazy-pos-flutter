@@ -1,3 +1,4 @@
+import '../application/offline_kitchen_routes.dart';
 import '../application/checkout_timing_stub.dart'
     if (dart.library.io) '../application/checkout_timing_io.dart';
 import 'package:flutter/material.dart' as ui;
@@ -148,6 +149,7 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
 
   Future<void> updateSettings(Map<String, dynamic> changes) async {
     final current = _current;
+    final cache = _routeCache(current.locationId);
     _set(current.copyWith(busy: true, clearMessage: true));
     try {
       final settings = await _authorized(
@@ -159,6 +161,7 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
               changes: changes,
             ),
       );
+      await _remember(cache, current.routes, settings);
       _set(current.copyWith(settings: settings, busy: false));
     } catch (error) {
       _set(current.copyWith(busy: false, message: error.toString()));
@@ -176,6 +179,7 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
     bool isActive = true,
   }) async {
     final current = _current;
+    final cache = _routeCache(current.locationId);
     _set(current.copyWith(busy: true, clearMessage: true));
     try {
       await _authorized(
@@ -200,6 +204,7 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
             ),
       );
       final routes = await _routes(current.locationId);
+      await _remember(cache, routes, current.settings);
       _set(current.copyWith(routes: routes, busy: false));
     } catch (error) {
       _set(current.copyWith(busy: false, message: error.toString()));
@@ -209,6 +214,7 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
 
   Future<void> deleteRoute(String routeId) async {
     final current = _current;
+    final cache = _routeCache(current.locationId);
     _set(current.copyWith(busy: true, clearMessage: true));
     try {
       await _authorized(
@@ -220,9 +226,11 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
               routeId: routeId,
             ),
       );
+      final remaining = current.routes.where((route) => route.id != routeId).toList();
+      await _remember(cache, remaining, current.settings);
       _set(
         current.copyWith(
-          routes: current.routes.where((route) => route.id != routeId).toList(),
+          routes: remaining,
           busy: false,
         ),
       );
@@ -671,7 +679,24 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
       bytes[3] == 0x46 &&
       bytes[4] == 0x2D;
 
+  OfflineKitchenRoutes? _routeCache(String locationId) {
+    final profile = ref.read(authControllerProvider.notifier).activeProfile;
+    if (profile == null || profile.businessId.isEmpty || profile.id.isEmpty) return null;
+    return OfflineKitchenRoutes(profile.businessId, profile.id, locationId);
+  }
+
+  Future<void> _remember(OfflineKitchenRoutes? cache,
+      List<KitchenPrinterRoute> routes, RestaurantSettings? settings) async {
+    if (cache == null || _routeCache(cache.locationId)?.key != cache.key) return;
+    try {
+      await cache.save(routes, settings?.selectedTemplate ?? 'thermal');
+    } catch (error) {
+      debugPrint('Offline kitchen routes unavailable: $error');
+    }
+  }
+
   Future<KitchenPrintingState> _load(String locationId) async {
+    final cache = _routeCache(locationId);
     final values = await Future.wait([
       _authorized(
         (token) => ref
@@ -685,6 +710,7 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
       ),
       _routes(locationId),
     ]);
+    await _remember(cache, values[2] as List<KitchenPrinterRoute>, values[0] as RestaurantSettings);
     var jobs = const <KitchenPrintJob>[];
     var jobsAccessDenied = false;
     var canManageSettings = false;

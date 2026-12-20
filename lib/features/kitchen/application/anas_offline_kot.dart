@@ -9,16 +9,20 @@ const anasKotPrinterId = '11';
 bool isAnasKitchen(String? businessId, String? locationId) =>
     businessId == '70' && locationId == '74';
 
-KitchenPrintJob anasOfflineKot(Sale sale) => KitchenPrintJob(
+KitchenPrintJob anasOfflineKot(Sale sale) => offlineKot(sale, sale.items,
+  const KitchenErpPrinter(id: anasKotPrinterId, name: 'KITCHEN KOT'), 'thermal');
+
+KitchenPrintJob offlineKot(Sale sale, List<CartLine> lines,
+    KitchenErpPrinter printer, String template) => KitchenPrintJob(
   id: 'offline',
   transactionId: sale.offlinePrintRef ?? compactOfflineBillReference(sale.invoiceNo),
   locationId: sale.locationId,
-  template: 'thermal',
-  printer: const KitchenErpPrinter(id: anasKotPrinterId, name: 'KITCHEN KOT'),
+  template: template,
+  printer: printer,
   status: 'pending',
   attempts: 0,
   items: [
-    for (final line in sale.items)
+    for (final line in lines)
       KitchenJobItem(
         productName: line.product.nameAr.trim().isEmpty
             ? line.product.name : line.product.nameAr,
