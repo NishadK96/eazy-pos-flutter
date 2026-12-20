@@ -149,6 +149,13 @@ ProviderContainer _container(_OfflineApi api) => ProviderContainer(
 );
 
 void main() {
+  test('Anas kitchen payment selection is scoped to its business and location', () {
+    expect(isAnasKitchen('70', '74'), isTrue);
+    expect(isAnasKitchen('70', '75'), isFalse);
+    expect(isAnasKitchen('71', '74'), isFalse);
+    expect(isAnasKitchen(null, '74'), isFalse);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -173,7 +180,9 @@ void main() {
       locationId:'74',customer:const Customer(id:'1',name:'Walk-in',phone:''),
       lines:[CartLine(product:product,itemNote:'No sugar')],
       clientTransactionId:'test-local',saleNote:'Takeaway',status:'final',
+      paymentMethod: 'card',
       onLocalKotReserved: () { tickets++; });
+    expect(sale.paymentMethod, 'card');
     expect(tickets,1);
     expect(api.kitchenSales,isEmpty);
     final job = anasOfflineKot(sale);

@@ -611,7 +611,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     final localKot = !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.windows ||
             defaultTargetPlatform == TargetPlatform.android) &&
-        offline?.context?.businessId == '70' && locationId == '74' &&
+        isAnasKitchen(offline?.context?.businessId, locationId) &&
         status == 'final' && printKitchenTicketOnSync;
     final printer = localKot
         ? ref.read(printerControllerProvider).kitchenPrinter(anasKotPrinterId)
@@ -944,7 +944,22 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _sendToKitchen() => unawaited(_submitKitchenOrder());
+  void _sendToKitchen() {
+    if (_sending) return;
+    final location = _locationId(ref.read(appStoreProvider));
+    final profile = ref.read(authControllerProvider.notifier).activeProfile;
+    final offline = ref.read(offlinePosControllerProvider).asData?.value.context;
+    final business = profile?.businessId ??
+        (_offlineSession ? offline?.businessId : null);
+    if (isAnasKitchen(business, location) &&
+        _activeOrder?.paymentStatus.toLowerCase() != 'paid') {
+      // Use the same register, tender picker and durable payment as KOT &
+      // Pay. Only the customer copy differs. Never also submit a due order.
+      unawaited(_billAndPay(printCustomerBill: false));
+      return;
+    }
+    unawaited(_submitKitchenOrder());
+  }
 
   void _sendToKitchenAndPrint() =>
       unawaited(_submitKitchenOrder(printBill: true));
@@ -1218,11 +1233,28 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     }
   }
 
+  bool _choosingPayment = false;
+
   Future<void> _billAndPay({
     bool sendToKitchen = true,
     bool printCustomerBill = true,
   }) async {
-    if (_sending || _lines.isEmpty) return;
+    if (_sending || _choosingPayment || _lines.isEmpty) return;
+    _choosingPayment = true;
+    try {
+      await _checkoutKitchenOrder(
+        sendToKitchen: sendToKitchen,
+        printCustomerBill: printCustomerBill,
+      );
+    } finally {
+      _choosingPayment = false;
+    }
+  }
+
+  Future<void> _checkoutKitchenOrder({
+    required bool sendToKitchen,
+    required bool printCustomerBill,
+  }) async {
     final store = ref.read(appStoreProvider);
     final locationId = _locationId(store);
     final customer = _customer(store);

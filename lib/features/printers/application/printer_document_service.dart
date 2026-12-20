@@ -1474,6 +1474,51 @@ class PrinterDocumentService {
     _ => PdfPageFormat(80 * PdfPageFormat.mm, 260 * PdfPageFormat.mm),
   };
 
+  // A shared right-hand column keeps quantities and subordinate markers
+  // aligned, even when the Arabic or bilingual description wraps.
+  static pw.Widget _ticketLine(
+    String label,
+    String marker, {
+    bool primary = false,
+    bool note = false,
+  }) {
+    final style = pw.TextStyle(
+      fontSize: primary ? 12.5 : 10.5,
+      fontWeight: primary ? pw.FontWeight.bold : pw.FontWeight.normal,
+    );
+    final text = PdfFonts.bilingual(
+      label,
+      style: style,
+      textAlign: pw.TextAlign.right,
+      crossAxisAlignment: pw.CrossAxisAlignment.end,
+    );
+    return pw.Padding(
+      padding: pw.EdgeInsets.only(top: primary ? 0 : 1.5),
+      child: pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.center,
+        children: [
+          pw.Expanded(
+            child: pw.Align(
+              alignment: pw.Alignment.topRight,
+              child: note
+                  ? pw.Transform(
+                      transform: Matrix4.identity()..setEntry(0, 1, 0.16),
+                      alignment: pw.Alignment.center,
+                      child: text,
+                    )
+                  : text,
+            ),
+          ),
+          pw.SizedBox(width: 5),
+          pw.SizedBox(
+            width: 28,
+            child: pw.Text(marker, textAlign: pw.TextAlign.right, style: style),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Builds a platform-independent ticket from the durable structured payload.
   /// This avoids HTML/WebView differences on Windows and keeps Arabic shaping
   /// available through the app's embedded PDF font.
@@ -1501,17 +1546,36 @@ class PrinterDocumentService {
       job.htmlContent,
       'kitchen-order__number',
     );
-    final metadata = offlineMetadata ?? _htmlClassText(job.htmlContent, 'kitchen-order__meta');
+    final metadata =
+        offlineMetadata ??
+        _htmlClassText(job.htmlContent, 'kitchen-order__meta');
     final foodPreparation = job.template == 'food_preparation';
     final compact = job.template == 'thermal' && job.id == 'offline';
-    final reference = invoiceNumber.isEmpty ? '#${job.transactionId}' : invoiceNumber;
+    final details = metadata
+        .split('\n')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final shortDetails =
+        details.length == 2 &&
+        RegExp(r'^\d{4}-\d\d-\d\d \d\d:\d\d$').hasMatch(details.first) &&
+        details.last.length <= 20;
+    final reference = invoiceNumber.isEmpty
+        ? '#${job.transactionId}'
+        : invoiceNumber;
     document.addPage(
       pw.MultiPage(
         pageFormat: format,
         theme: theme,
         margin: compact
             ? const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4)
-            : pw.EdgeInsets.all(job.template == 'a4' ? 32 : isOfflineDemo ? 7 : 10),
+            : pw.EdgeInsets.all(
+                job.template == 'a4'
+                    ? 32
+                    : isOfflineDemo
+                    ? 7
+                    : 10,
+              ),
         build: (_) => [
           if (business.isNotEmpty)
             PdfFonts.text(
@@ -1531,60 +1595,111 @@ class PrinterDocumentService {
               ),
             ),
           if (compact)
-            pw.Text(
-              'KOT  $reference',
-              style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold),
+            pw.Center(
+              child: pw.Text(
+                'KOT  $reference',
+                style: pw.TextStyle(
+                  fontSize: 16,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
             )
           else ...[
-          pw.Text(
-            'KITCHEN ORDER',
-            textAlign: foodPreparation
-                ? pw.TextAlign.left
-                : pw.TextAlign.center,
-            style: pw.TextStyle(
-              fontSize: isLarge
-                  ? 22
-                  : isOfflineDemo
-                  ? 10
-                  : 17,
-              fontWeight: pw.FontWeight.bold,
+            pw.Text(
+              'KITCHEN ORDER',
+              textAlign: foodPreparation
+                  ? pw.TextAlign.left
+                  : pw.TextAlign.center,
+              style: pw.TextStyle(
+                fontSize: isLarge
+                    ? 22
+                    : isOfflineDemo
+                    ? 10
+                    : 17,
+                fontWeight: pw.FontWeight.bold,
+              ),
             ),
-          ),
-          pw.SizedBox(height: 4),
-          pw.Text(
-            reference,
-            textAlign: foodPreparation
-                ? pw.TextAlign.left
-                : pw.TextAlign.center,
-            style: pw.TextStyle(
-              fontSize: isLarge
-                  ? 29
-                  : job.template == 'a4'
-                  ? 28
-                  : isOfflineDemo
-                  ? 15
-                  : 22,
-              fontWeight: pw.FontWeight.bold,
+            pw.SizedBox(height: 4),
+            pw.Text(
+              reference,
+              textAlign: foodPreparation
+                  ? pw.TextAlign.left
+                  : pw.TextAlign.center,
+              style: pw.TextStyle(
+                fontSize: isLarge
+                    ? 29
+                    : job.template == 'a4'
+                    ? 28
+                    : isOfflineDemo
+                    ? 15
+                    : 22,
+                fontWeight: pw.FontWeight.bold,
+              ),
             ),
-          ),
           ],
-          pw.Divider(height: compact ? 6 : null, borderStyle: pw.BorderStyle.dashed),
-          if (metadata.isNotEmpty) ...[
-            for (final line in metadata.split('\n'))
-              if (line.trim().isNotEmpty)
-                PdfFonts.bilingual(
-                  line.trim(),
-                  style: pw.TextStyle(fontSize: baseSize - 1),
-                  textAlign: pw.TextAlign.center,
-                  crossAxisAlignment: pw.CrossAxisAlignment.center,
+          if (compact) ...[
+            if (shortDetails)
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Text(
+                    details.first,
+                    style: const pw.TextStyle(fontSize: 9),
+                  ),
+                  pw.SizedBox(width: 5),
+                  pw.Expanded(
+                    child: PdfFonts.text(
+                      details.last,
+                      textAlign: pw.TextAlign.right,
+                      style: const pw.TextStyle(fontSize: 9),
+                    ),
+                  ),
+                ],
+              )
+            else
+              for (final line in details)
+                pw.Center(
+                  child: PdfFonts.text(
+                    line,
+                    textAlign: pw.TextAlign.center,
+                    style: const pw.TextStyle(fontSize: 9),
+                  ),
                 ),
-            pw.Divider(height: compact ? 6 : null, borderStyle: pw.BorderStyle.dashed),
+            pw.Divider(height: 9, thickness: 0.85),
+          ] else ...[
+            pw.Divider(borderStyle: pw.BorderStyle.dashed),
+            if (metadata.isNotEmpty) ...[
+              for (final line in metadata.split('\n'))
+                if (line.trim().isNotEmpty)
+                  PdfFonts.bilingual(
+                    line.trim(),
+                    style: pw.TextStyle(fontSize: baseSize - 1),
+                    textAlign: pw.TextAlign.center,
+                    crossAxisAlignment: pw.CrossAxisAlignment.center,
+                  ),
+              pw.Divider(borderStyle: pw.BorderStyle.dashed),
+            ],
           ],
           for (final (index, item) in job.items.indexed) ...[
-            pw.Row(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                if (!compact)
+            if (compact) ...[
+              _ticketLine(
+                item.productName,
+                '× ${_quantity(item.quantity)}',
+                primary: true,
+              ),
+              if (item.variation?.trim().isNotEmpty == true)
+                _ticketLine(item.variation!.trim(), ''),
+              for (final modifier in item.modifiers)
+                _ticketLine(
+                  modifier.productName,
+                  '+${_quantity(modifier.quantity)}',
+                ),
+              if (item.note?.trim().isNotEmpty == true)
+                _ticketLine(item.note!.trim(), '***', note: true),
+            ] else ...[
+              pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
                   pw.SizedBox(
                     width: isLarge ? 48 : 35,
                     child: pw.Text(
@@ -1595,120 +1710,111 @@ class PrinterDocumentService {
                       ),
                     ),
                   ),
-                pw.Expanded(
-                  child: pw.Column(
-                    crossAxisAlignment: compact
-                        ? pw.CrossAxisAlignment.end
-                        : pw.CrossAxisAlignment.start,
-                    children: [
-                      PdfFonts.bilingual(
-                        item.productName,
-                        textAlign: compact ? pw.TextAlign.right : null,
-                        crossAxisAlignment: compact
-                            ? pw.CrossAxisAlignment.end
-                            : pw.CrossAxisAlignment.start,
-                        style: pw.TextStyle(
-                          fontSize: baseSize + 2,
-                          fontWeight: pw.FontWeight.bold,
-                        ),
-                      ),
-                      if (item.variation?.trim().isNotEmpty == true)
+                  pw.Expanded(
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
                         PdfFonts.bilingual(
-                          item.variation!.trim(),
-                          textAlign: compact ? pw.TextAlign.right : null,
+                          item.productName,
                           style: pw.TextStyle(
-                            fontSize: baseSize + 1,
+                            fontSize: baseSize + 2,
                             fontWeight: pw.FontWeight.bold,
                           ),
                         ),
+                        if (item.variation?.trim().isNotEmpty == true)
+                          PdfFonts.bilingual(
+                            item.variation!.trim(),
+                            style: pw.TextStyle(
+                              fontSize: baseSize + 1,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (item.note?.trim().isNotEmpty == true)
+                pw.Padding(
+                  padding: const pw.EdgeInsets.fromLTRB(6, 2, 14, 3),
+                  child: pw.Row(
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
+                    children: [
+                      pw.Expanded(
+                        child: pw.Transform(
+                          transform: Matrix4.identity()..setEntry(0, 1, 0.16),
+                          alignment: pw.Alignment.center,
+                          child: PdfFonts.text(
+                            item.note!.trim(),
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(fontSize: baseSize + 2),
+                          ),
+                        ),
+                      ),
+                      pw.SizedBox(width: 5),
+                      pw.Text(
+                        '***',
+                        style: pw.TextStyle(fontSize: baseSize + 2),
+                      ),
                     ],
                   ),
                 ),
-                if (compact)
-                  pw.Padding(
-                    padding: const pw.EdgeInsets.only(left: 4),
-                    child: pw.Text(
-                      'x ${_quantity(item.quantity)}',
-                      style: pw.TextStyle(
-                        fontSize: baseSize + 2,
-                        fontWeight: pw.FontWeight.bold,
+              for (final modifier in item.modifiers)
+                pw.Padding(
+                  padding: const pw.EdgeInsets.only(left: 12, top: 2),
+                  child: pw.Row(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        '+ ${_quantity(modifier.quantity)}× ',
+                        style: pw.TextStyle(fontSize: baseSize),
                       ),
-                    ),
+                      pw.Expanded(
+                        // Keep RTL modifiers beside their quantity and inside
+                        // the PSF-307 printable width, like the parent item.
+                        child: offlineMetadata != null
+                            ? pw.Padding(
+                                padding: pw.EdgeInsets.only(
+                                  right: 7 * PdfPageFormat.mm,
+                                ),
+                                child: pw.Column(
+                                  crossAxisAlignment:
+                                      pw.CrossAxisAlignment.start,
+                                  children: [
+                                    PdfFonts.bilingual(
+                                      modifier.productName,
+                                      textAlign: pw.TextAlign.left,
+                                      style: pw.TextStyle(fontSize: baseSize),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : PdfFonts.bilingual(
+                                modifier.productName,
+                                style: pw.TextStyle(fontSize: baseSize),
+                              ),
+                      ),
+                    ],
                   ),
-              ],
-            ),
-            if (item.note?.trim().isNotEmpty == true)
-              pw.Padding(
-                padding: const pw.EdgeInsets.fromLTRB(6, 2, 14, 3),
-                child: pw.Row(
-                  crossAxisAlignment: pw.CrossAxisAlignment.end,
-                  children: [
-                    pw.Expanded(
-                      child: pw.Transform(
-                        transform: Matrix4.identity()..setEntry(0, 1, 0.16),
-                        alignment: pw.Alignment.center,
-                        child: PdfFonts.text(
-                          item.note!.trim(),
-                          textAlign: pw.TextAlign.right,
-                          style: pw.TextStyle(fontSize: baseSize + 2),
-                        ),
-                      ),
-                    ),
-                    pw.SizedBox(width: 5),
-                    pw.Text('***', style: pw.TextStyle(fontSize: baseSize + 2)),
-                  ],
                 ),
-              ),
-            for (final modifier in item.modifiers)
-              pw.Padding(
-                padding: const pw.EdgeInsets.only(left: 12, top: 2),
-                child: pw.Row(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Text(
-                      '+ ${_quantity(modifier.quantity)}× ',
-                      style: pw.TextStyle(fontSize: baseSize),
-                    ),
-                    pw.Expanded(
-                      // Keep RTL modifiers beside their quantity and inside
-                      // the PSF-307 printable width, like the parent item.
-                      child: offlineMetadata != null
-                          ? pw.Padding(
-                              padding: pw.EdgeInsets.only(
-                                right: 7 * PdfPageFormat.mm,
-                              ),
-                              child: pw.Column(
-                                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                                children: [
-                                  PdfFonts.bilingual(
-                                    modifier.productName,
-                                    textAlign: pw.TextAlign.left,
-                                    style: pw.TextStyle(fontSize: baseSize),
-                                  ),
-                                ],
-                              ),
-                            )
-                          : PdfFonts.bilingual(
-                              modifier.productName,
-                              style: pw.TextStyle(fontSize: baseSize),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
+            ],
             if (item.serviceStaff?.trim().isNotEmpty == true)
               pw.Text(
                 'Staff: ${item.serviceStaff}',
                 style: pw.TextStyle(fontSize: baseSize - 1),
               ),
             if (!compact || index + 1 < job.items.length)
-              pw.Divider(height: compact ? 6 : null),
+              pw.Divider(
+                height: compact ? 9 : null,
+                thickness: compact ? 0.55 : null,
+              ),
           ],
-          if (!compact) pw.Text(
-            'Printer: ${job.printer.name} · Job ${job.id}',
-            textAlign: pw.TextAlign.center,
-            style: pw.TextStyle(fontSize: baseSize - 2),
-          ),
+          if (!compact)
+            pw.Text(
+              'Printer: ${job.printer.name} · Job ${job.id}',
+              textAlign: pw.TextAlign.center,
+              style: pw.TextStyle(fontSize: baseSize - 2),
+            ),
         ],
       ),
     );

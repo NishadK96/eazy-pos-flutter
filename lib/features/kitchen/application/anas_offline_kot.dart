@@ -6,6 +6,9 @@ import '../domain/kitchen_entities.dart';
 // binding is resolved at checkout, never inferred from the billing printer.
 const anasKotPrinterId = '11';
 
+bool isAnasKitchen(String? businessId, String? locationId) =>
+    businessId == '70' && locationId == '74';
+
 KitchenPrintJob anasOfflineKot(Sale sale) => KitchenPrintJob(
   id: 'offline',
   transactionId: sale.offlinePrintRef ?? compactOfflineBillReference(sale.invoiceNo),

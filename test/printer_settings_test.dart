@@ -208,6 +208,32 @@ void main() {
     },
   );
 
+  test('compact KOT keeps Arabic modifiers and notes under each item', () async {
+    final bytes = await PrinterDocumentService.kitchenTicket(
+      const KitchenPrintJob(
+        id: 'offline',
+        status: 'pending',
+        transactionId: '74-000026',
+        locationId: '74',
+        template: 'thermal',
+        printer: KitchenErpPrinter(id: '11', name: 'KITCHEN KOT'),
+        attempts: 0,
+        items: [
+          KitchenJobItem(productName: 'المساء', quantity: 1, note: 'hsa'),
+          KitchenJobItem(productName: 'برجر زنجر', quantity: 1, modifiers: [
+            KitchenJobItem(productName: 'بدون مايونيز', quantity: 1),
+          ]),
+          KitchenJobItem(productName: 'بيبسي', quantity: 1),
+          KitchenJobItem(productName: 'بطاطس كبير', quantity: 1, modifiers: [
+            KitchenJobItem(productName: 'بدون كاتشب', quantity: 1),
+          ]),
+        ],
+      ),
+      offlineMetadata: '2026-12-20 17:59\nTakeaway · Pax 1',
+    );
+    expect(bytes.take(4), [0x25, 0x50, 0x44, 0x46]);
+  });
+
   test('offline KOT renders multiple Arabic and wrapped modifiers', () async {
     final bytes = await PrinterDocumentService.kitchenTicket(
       const KitchenPrintJob(
