@@ -23,6 +23,18 @@ class PaymentMethodSettings {
   final Map<String, String> labels;
   final String upiId;
 
+  // Both kitchen actions settle the order. The offline ERP catalog also
+  // contains custom slots that are excluded from POS payment settings.
+  List<PaymentOption> kitchenPaymentOptions(List<PaymentOption> options) {
+    return apply(options.where((option) {
+      final code = option.code.trim().toLowerCase();
+      return !option.isCustom &&
+          code.isNotEmpty &&
+          code != 'due' &&
+          code != 'credit';
+    }).toList(growable: false));
+  }
+
   List<PaymentOption> apply(List<PaymentOption> options) {
     final byCode = <String, PaymentOption>{
       for (final option in options) option.code.toLowerCase(): option,
@@ -82,11 +94,17 @@ class PaymentMethodSettings {
 class PaymentMethodSettingsController extends Notifier<PaymentMethodSettings> {
   static const _preferenceKey = 'eazy_pos_payment_method_settings';
   var _changeVersion = 0;
+  late Future<void> _restored;
 
   @override
   PaymentMethodSettings build() {
-    _restore(_changeVersion);
+    _restored = _restore(_changeVersion);
     return const PaymentMethodSettings();
+  }
+
+  Future<PaymentMethodSettings> loadedSettings() async {
+    await _restored;
+    return state;
   }
 
   Future<void> _restore(int version) async {

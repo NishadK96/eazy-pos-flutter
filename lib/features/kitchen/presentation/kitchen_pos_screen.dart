@@ -1284,17 +1284,15 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       _show('Prepare offline checkout for this location and register first.');
       return;
     }
-    List<PaymentOption> methodsFor(bool offlineCheckout) => ref
-        .read(paymentMethodSettingsProvider)
-        .apply(
-          (offlineCheckout
-                  ? offline.catalog.paymentOptions
-                  : ref.read(appStoreProvider).checkoutPaymentOptions)
-              .where((option) {
-                final code = option.code.trim().toLowerCase();
-                return code.isNotEmpty && code != 'due' && code != 'credit';
-              })
-              .toList(growable: false),
+    final paymentSettings = await ref
+        .read(paymentMethodSettingsProvider.notifier)
+        .loadedSettings();
+    if (!mounted) return;
+    List<PaymentOption> methodsFor(bool offlineCheckout) =>
+        paymentSettings.kitchenPaymentOptions(
+          offlineCheckout
+              ? offline.catalog.paymentOptions
+              : ref.read(appStoreProvider).checkoutPaymentOptions,
         );
     final method = await showDialog<PaymentOption>(
       context: context,
