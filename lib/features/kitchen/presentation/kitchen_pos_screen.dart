@@ -511,7 +511,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(ref.read(invoiceLayoutControllerProvider.notifier).warmAnasLogo());
+      if (mounted) unawaited(ref.read(invoiceLayoutControllerProvider.notifier).warmThermalLogo());
     });
     unawaited(_loadLayoutPreference());
   }
@@ -959,13 +959,12 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
 
   void _sendToKitchen() {
     if (_sending) return;
-    final location = _locationId(ref.read(appStoreProvider));
-    final profile = ref.read(authControllerProvider.notifier).activeProfile;
-    final offline = ref.read(offlinePosControllerProvider).asData?.value.context;
-    final business = profile?.businessId ??
-        (_offlineSession ? offline?.businessId : null);
-    if (isAnasKitchen(business, location) &&
-        _activeOrder?.paymentStatus.toLowerCase() != 'paid') {
+    if (!_offlineCheckout && _savedTransactionId == null &&
+        ref.read(kitchenPrintingControllerProvider).asData?.value.hasActiveRoutes != true) {
+      _show('Set up a kitchen printer route in Printer settings first.');
+      return;
+    }
+    if (_activeOrder?.paymentStatus.toLowerCase() != 'paid') {
       // Use the same register, tender picker and durable payment as KOT &
       // Pay. Only the customer copy differs. Never also submit a due order.
       unawaited(_billAndPay(printCustomerBill: false));

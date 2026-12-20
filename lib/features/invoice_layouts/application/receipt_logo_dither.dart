@@ -7,14 +7,14 @@ bool usesAnasThermalProfile(
   Map<String, dynamic> manifest, {
   required String? currentBusinessId,
 }) {
-  if (currentBusinessId != '70') return false;
+  if (currentBusinessId == null || currentBusinessId.isEmpty) return false;
   final business = manifest['business'];
   final layout = manifest['layout'];
   final spec = manifest['provisional_render'];
   return business is Map &&
       business['id'].toString() == currentBusinessId &&
       layout is Map &&
-      layout['id'].toString() == '102' &&
+      (layout['id']?.toString() ?? '').isNotEmpty &&
       spec is Map &&
       spec['design_version'] == 'arabic-simple-80mm@1' &&
       spec['paper'] is Map &&

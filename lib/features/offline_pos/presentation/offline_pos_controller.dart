@@ -354,11 +354,11 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
         (previous == null || (previous.payload['sell'] as Map?)?['status'] == 'draft');
     // Printed reference only. Keep the full transaction ID for ERP.
     String? printRef = previous?.payload['_offline_print_ref'] as String?;
-    if (context.businessId == '70' && locationId == '74' && status == 'final' &&
+    if (status == 'final' && printRef == null &&
         (previous == null || (previous.payload['sell'] as Map?)?['status'] == 'draft')) {
       onSaveTiming?.call('sequence start');
-      final next = await _storage.nextAnasSequence();
-      printRef = '74-${next.toString().padLeft(6, '0')}';
+      final next = await _storage.nextKitchenSequence(context.businessId, locationId);
+      printRef = '$locationId-${next.toString().padLeft(6, '0')}';
       _requireAccount(context);
     }
     onSaveTiming?.call('sequence complete');

@@ -901,18 +901,21 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     }
   }
 
-  Future<void> warmAnasLogo() async {
+  Future<void> warmThermalLogo() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
       final context = (await ref.read(offlinePosControllerProvider.future)).context;
-      if (!ref.mounted || context?.businessId != '70' || context?.locationId != '74') return;
+      if (!ref.mounted || context == null || context.businessId.isEmpty || context.locationId.isEmpty) return;
       final token = ref.read(authControllerProvider).asData?.value;
-      if (token != null && token != 'offline-local-session' && _qrBusiness('74') == '70') {
-        unawaited(_prepareOfflineQrIdentity('74'));
+      if (token != null && token != 'offline-local-session' && _qrBusiness(context.locationId) == context.businessId) {
+        unawaited(_prepareOfflineQrIdentity(context.locationId));
       }
-      final bundle = await ref.read(offlineInvoiceLayoutRepositoryProvider).loadLayout('74', 'pos', '102');
+      final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
+      final bundle = context.businessId == '70' && context.locationId == '74'
+          ? await repository.loadLayout(context.locationId, 'pos', '102')
+          : await repository.load(context.locationId, 'pos');
       final logo = bundle?.assets['logo'];
-      if (bundle == null || logo == null || !usesAnasThermalProfile(bundle.manifest, currentBusinessId: '70')) return;
+      if (bundle == null || logo == null || !usesAnasThermalProfile(bundle.manifest, currentBusinessId: context.businessId)) return;
       await _anasLogo(sha256.convert(logo).toString(), logo);
     } catch (_) {
       // The print path retries if preparation is unavailable.
@@ -1005,7 +1008,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
           'meta': {
             ...defaults['meta'] as Map<String, dynamic>,
             'invoice_no': arabicSimple
-                ? (anasThermal ? sale.offlinePrintRef : null) ?? compactOfflineBillReference(sale.invoiceNo)
+                ? sale.offlinePrintRef ?? compactOfflineBillReference(sale.invoiceNo)
                 : sale.invoiceNo,
             'date': date,
             'cashier': cashier,

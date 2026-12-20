@@ -202,7 +202,7 @@ void main() {
       saleNote:'Takeaway',status:'final',paymentMethod:'cash',
       localKotOwner: ('7','3'),onLocalKotReserved: () {tickets++;});
     expect(tickets,1);
-    expect(sale.offlinePrintRef,isNull);
+    expect(sale.offlinePrintRef,'1-000001');
     final restarted = _container(api);
     addTearDown(restarted.dispose);
     final stored = await restarted.read(offlinePosControllerProvider.future);

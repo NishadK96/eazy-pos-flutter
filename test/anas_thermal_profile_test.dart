@@ -33,7 +33,7 @@ void main() {
     expect(pixels[offset(568, 500)], 0);
   });
 
-  test('Anas profile requires the business, layout, design and width', () {
+  test('Compact profile checks ownership, design and width across businesses', () {
     Map<String, dynamic> manifest(
       Object id, {
       int layout = 102,
@@ -55,7 +55,8 @@ void main() {
     expect(matchesProfile(manifest(70)), isTrue);
     expect(matchesProfile(manifest('70')), isTrue);
     expect(matchesProfile(manifest(3)), isFalse);
-    expect(matchesProfile(manifest(70, layout: 46)), isFalse);
+    expect(matchesProfile(manifest(70, layout: 46)), isTrue);
+    expect(usesAnasThermalProfile(manifest(3, layout: 50), currentBusinessId: '3'), isTrue);
     expect(matchesProfile(manifest(70, width: 58)), isFalse);
     expect(
       matchesProfile(manifest(70, design: 'sup-bilingual-aren-80mm@1')),

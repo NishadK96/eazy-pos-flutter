@@ -19,12 +19,16 @@ class OfflinePosStorage {
       ? _android.invokeMethod<String>('read')
       : readWindowsSaleQueue();
 
-  Future<int> nextAnasSequence() async {
-    const key = 'offline_print_sequence_70_74';
+  Future<int> nextAnasSequence() => nextKitchenSequence('70', '74');
+
+  Future<int> nextKitchenSequence(String business, String location) async {
+    final key = 'offline_print_sequence_${business}_$location';
     final prefs = await SharedPreferences.getInstance();
     final floor = prefs.getInt(key) ?? 0;
     if (_android != null) {
-      final next = await _android.invokeMethod<int>('next', floor);
+      final next = await _android.invokeMethod<int>('next',
+          business == '70' && location == '74' ? floor :
+          {'business': business, 'location': location, 'floor': floor});
       if (next == null || next <= floor) throw StateError('Invoice sequence unavailable.');
       return next;
     }

@@ -31,7 +31,7 @@ private fun saveVerified(file: AtomicFile, text: String) {
 
 internal fun registerCheckoutStorage(messenger: BinaryMessenger, directory: File) {
     val queue = AtomicFile(File(directory, "pos-orders-v96.json"))
-    val sequence = AtomicFile(File(directory, "pos-sequence-70-74"))
+    val legacySequence = AtomicFile(File(directory, "pos-sequence-70-74"))
     MethodChannel(messenger, "com.eazy.pos/checkout_storage",
         StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()
     ).setMethodCallHandler { call, result ->
@@ -46,8 +46,17 @@ internal fun registerCheckoutStorage(messenger: BinaryMessenger, directory: File
                         result.success(true)
                     }
                     "next" -> {
-                        val floor = (call.arguments as Number).toLong()
-                        val last = maxOf(floor, readSaved(sequence)?.toLong() ?: 0L)
+                        val args = call.arguments
+                        val floor = (if (args is Map<*, *>) args["floor"] else args) as Number
+                        val sequence = if (args is Map<*, *>) {
+                            val business = requireNotNull(call.argument<String>("business"))
+                            val location = requireNotNull(call.argument<String>("location"))
+                            val scope = android.util.Base64.encodeToString(
+                                "${business.length}:$business$location".toByteArray(Charsets.UTF_8),
+                                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
+                            AtomicFile(File(directory, "kot-sequence-$scope"))
+                        } else legacySequence
+                        val last = maxOf(floor.toLong(), readSaved(sequence)?.toLong() ?: 0L)
                         check(last in 0L until Long.MAX_VALUE)
                         saveVerified(sequence, (last + 1).toString())
                         result.success(last + 1)
