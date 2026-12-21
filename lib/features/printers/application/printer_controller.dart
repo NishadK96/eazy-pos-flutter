@@ -41,6 +41,13 @@ class PrinterState {
     return destinations.values.toList(growable: false);
   }
 
+  // Keep unavailable selections visible and removable without changing
+  // persisted preferences when a scan temporarily misses a printer.
+  List<Printer> get selectablePrinters => <String, Printer>{
+    for (final printer in selectedPrinters) printer.url: printer,
+    for (final printer in printers) printer.url: printer,
+  }.values.toList(growable: false);
+
   Printer _printerFor(String url, String name) {
     for (final printer in printers) {
       if (printer.url == url) return printer;
@@ -191,13 +198,15 @@ class PrinterController extends Notifier<PrinterState> {
   }
 
   Future<void> toggleAdditionalPrinter(Printer printer) async {
-    if (state.settings.defaultPrinterUrl == null) {
+    if (state.settings.defaultPrinterUrl == null &&
+        !state.settings.additionalPrinters.containsKey(printer.url)) {
       await selectPrinter(printer);
       return;
     }
     final additional = Map<String, String>.from(
       state.settings.additionalPrinters,
     );
+    additional.remove(state.settings.defaultPrinterUrl);
     if (printer.url == state.settings.defaultPrinterUrl) {
       if (additional.isEmpty) {
         await update(

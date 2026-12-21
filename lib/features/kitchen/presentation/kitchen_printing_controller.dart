@@ -1,3 +1,4 @@
+import '../application/print_diagnostics.dart';
 import '../application/offline_kitchen_routes.dart';
 import '../application/checkout_timing_stub.dart'
     if (dart.library.io) '../application/checkout_timing_io.dart';
@@ -567,7 +568,7 @@ class KitchenPrintingController extends AsyncNotifier<KitchenPrintingState> {
     final attemptId = _attemptId(job);
     Future<void> submit(Future<void> Function() reserve) async {
       final watch = Stopwatch()..start();
-      final stages = <String>['0ms online KOT start'];
+      final stages = <String>[PrintDiagnostics.tag(job.transactionId), '0ms online KOT start'];
       void mark(String stage) => stages.add('${watch.elapsedMilliseconds}ms $stage');
       try {
         late Uint8List bytes;

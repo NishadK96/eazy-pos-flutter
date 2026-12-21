@@ -1,3 +1,4 @@
+import '../application/print_diagnostics.dart';
 import '../application/offline_kitchen_routes.dart';
 import 'dart:async';
 import 'dart:math';
@@ -677,12 +678,12 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           );
           if (!accepted) throw StateError('Printer rejected the ticket.');
           onSaveTiming?.call('KOT accepted');
-          writeCheckoutTiming('${DateTime.now().toUtc()} offline KOT accepted total=${kotWatch.elapsedMilliseconds}ms | ${steps.join(' | ')} skip_on_sync=true');
+          writeCheckoutTiming('${DateTime.now().toUtc()} | ${PrintDiagnostics.tag(sale.localId)} | offline KOT accepted total=${kotWatch.elapsedMilliseconds}ms | ${steps.join(' | ')} skip_on_sync=true');
           if (mounted) _show('Order saved offline. Kitchen ticket sent to ${printer.name}.');
           break;
         } catch (error) {
           onSaveTiming?.call('KOT failed');
-          writeCheckoutTiming('${DateTime.now().toUtc()} offline KOT failed: $error');
+          writeCheckoutTiming('${DateTime.now().toUtc()} | ${PrintDiagnostics.tag(sale.localId)} | 0ms KOT failed');
           if (!mounted) break;
           final retry = await showDialog<bool>(
             context: context,

@@ -5,6 +5,16 @@ import 'package:eazy_pos/features/kitchen/application/print_diagnostics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('correlates receipt and KOT without sharing raw identifiers', () {
+    final tag = PrintDiagnostics.tag('private-order');
+    expect(tag, PrintDiagnostics.tag('private-order'));
+    expect(tag, isNot(PrintDiagnostics.tag('another-order')));
+    expect(PrintDiagnostics.sanitize(
+      '$tag | receipt start | destinations=1 aliases_skipped=1 | ticket=private-order'),
+      '$tag | receipt start | destinations=1 aliases_skipped=1');
+    expect(PrintDiagnostics.sanitize('$tag | 4ms KOT accepted'),
+        '$tag | 4ms KOT accepted');
+  });
   testWidgets('shows recent timings and shares only on request', (
     tester,
   ) async {

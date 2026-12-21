@@ -1,10 +1,17 @@
+import 'dart:convert';
+import 'dart:math';
+import 'package:crypto/crypto.dart';
 import 'dart:async';
 import 'package:flutter/services.dart';
 
 class PrintDiagnostics {
   static const channel = MethodChannel('com.eazy.pos/print_diagnostics');
 
-  // Only fixed labels, flags and elapsed milliseconds leave the print path.
+  // Correlate KOT and receipt within this session without exposing sale IDs.
+  static final _random = Random.secure();
+  static final _key = Hmac(sha256, List.generate(32, (_) => _random.nextInt(256)));
+  static String tag(String id) =>
+      'ticket=${_key.convert(utf8.encode(id)).toString().substring(0, 12)}';
   static const stages = [
     'payment selected',
     'checkout path=offline',
@@ -56,6 +63,9 @@ class PrintDiagnostics {
   static String sanitize(String raw) {
     final parts = <String>[];
     if (raw.contains('offline KOT failed:')) return 'Offline KOT failed';
+    final counters = RegExp(
+      r'^(ticket=[a-f0-9]{12}|destinations=[0-9]{1,3} aliases_skipped=[0-9]{1,3}|receipt copy=[1-9]/[1-9]|receipt (start|accepted|failed|alias skipped))$',
+    );
     if (raw.contains('offline_qr_prepare ')) {
       return raw.contains('result=cached')
           ? 'QR seller cached'
@@ -66,6 +76,7 @@ class PrintDiagnostics {
           : 'QR preparation incomplete';
     }
     for (final part in raw.split(' | ')) {
+      if (counters.hasMatch(part)) parts.add(part);
       final match = RegExp(r'^(\d{1,9})ms (.+)').firstMatch(part);
       if (match == null) continue;
       final stage = match[2]!;

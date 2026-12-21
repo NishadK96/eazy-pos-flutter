@@ -2135,6 +2135,8 @@ class _PrinterList extends StatelessWidget {
   final ValueChanged<Printer> onToggle;
   @override
   Widget build(BuildContext context) {
+    final choices = PrinterState(settings: settings, printers: printers).selectablePrinters;
+    final discovered = printers.map((p) => p.url).toSet();
     final selectedUrl = settings.defaultPrinterUrl;
     final selectedCount = {
       if (selectedUrl != null) selectedUrl,
@@ -2207,8 +2209,8 @@ class _PrinterList extends StatelessWidget {
                             'No printer selected. Select at least one printer to enable direct printing.',
                           )
                         : context.isArabic
-                        ? 'تم اختيار $selectedCount. سترسل كل عملية طباعة نسخة واحدة إلى كل طابعة محددة.'
-                        : '$selectedCount selected. Every print action will send one copy to each selected printer.',
+                        ? 'تم اختيار $selectedCount. راجع الطابعات المحفوظة أدناه. تتم الطباعة مرة واحدة لطابعة SUNMI المدمجة.'
+                        : '$selectedCount selected. Check saved printers below. Built-in SUNMI aliases share one output.',
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
@@ -2233,9 +2235,10 @@ class _PrinterList extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 12),
-          for (final printer in printers)
+          for (final printer in choices)
             Builder(
               builder: (context) {
+                final missing = !discovered.contains(printer.url);
                 final primary = selectedUrl == printer.url;
                 final additional = settings.additionalPrinters.containsKey(
                   printer.url,
@@ -2270,6 +2273,10 @@ class _PrinterList extends StatelessWidget {
                                     fontWeight: FontWeight.w800,
                                   ),
                                 ),
+                                if (missing)
+                                  Text(context.isArabic
+                                      ? 'محفوظة ولم تظهر في البحث الأخير'
+                                      : 'Saved printer · Not found in latest scan'),
                                 if (printer.model?.isNotEmpty == true)
                                   Text(
                                     printer.model!,
@@ -2292,7 +2299,9 @@ class _PrinterList extends StatelessWidget {
                           TextButton(
                             onPressed: () => onToggle(printer),
                             child: Text(
-                              selected
+                              missing && selected
+                                  ? (context.isArabic ? 'إزالة' : 'Remove printer')
+                                  : selected
                                   ? 'Selected for printing'
                                   : 'Select printer',
                             ),

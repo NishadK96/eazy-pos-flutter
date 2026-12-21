@@ -1,3 +1,4 @@
+import '../../kitchen/application/print_diagnostics.dart';
 import 'dart:async';
 import 'package:intl/intl.dart';
 import 'package:flutter/foundation.dart';
@@ -551,6 +552,11 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     Iterable<Printer>? printers,
     bool arabic = false,
   }) async {
+    final tag = PrintDiagnostics.tag(sale.serverId ?? sale.localId);
+    void trace(String event) {
+      if (checkoutTimingEnabled) writeCheckoutTiming('$tag | $event');
+    }
+    trace('receipt start');
     if (sale.serverId != null) {
       final locationId = sale.locationId.isNotEmpty
           ? sale.locationId
@@ -595,7 +601,27 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         }
         final failures = <String>[];
         var printedAny = false;
+        final aliasCopies = <String, int>{};
         for (final route in enabledRoutes) {
+          if (AndroidBluetoothPrinter.isInnerAlias(
+                Printer(url: route.printerUrl, name: route.printerName),
+              ) && route.copies > (aliasCopies[route.layoutId] ?? 0)) {
+            aliasCopies[route.layoutId] = route.copies;
+          }
+        }
+        final nativeLayouts = {
+          for (final route in enabledRoutes)
+            if (route.printerUrl == AndroidBluetoothPrinter.sunmiUrl)
+              route.layoutId,
+        };
+        for (final route in enabledRoutes) {
+          if (nativeLayouts.contains(route.layoutId) &&
+              AndroidBluetoothPrinter.isInnerAlias(
+                Printer(url: route.printerUrl, name: route.printerName),
+              )) {
+            trace('receipt alias skipped');
+            continue;
+          }
           try {
             Uint8List? localBytes;
             if (renderer != null && renderer.supports(route.layoutId, route.paperFormat)) {
@@ -654,7 +680,11 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
                   ? route.printerUrl
                   : route.printerName,
             );
-            for (var copy = 0; copy < route.copies; copy++) {
+            final aliasCount = aliasCopies[route.layoutId] ?? 0;
+            final copies = route.printerUrl == AndroidBluetoothPrinter.sunmiUrl &&
+                    aliasCount > route.copies ? aliasCount : route.copies;
+            for (var copy = 0; copy < copies; copy++) {
+              trace('receipt copy=${copy + 1}/$copies');
               onReceiptTiming?.call('printer preparation started');
               final printed = await PrinterDocumentService.printPdfBytes(
                 localBytes ?? file!.bytes,
@@ -671,9 +701,11 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
               if (!printed) {
                 throw StateError('The printer rejected the print job.');
               }
+              trace('receipt accepted');
               printedAny = true;
             }
           } catch (error) {
+            trace('receipt failed');
             failures.add('${_routeLabel(route)}: $error');
           }
         }
@@ -707,7 +739,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         : PrinterDocumentService.formatFor(
             settings.paperSizes[profile] ?? '80mm',
           );
-    return PrinterDocumentService.printPdfBytes(
+    final result = await PrinterDocumentService.printPdfBytes(
       file.bytes,
       name: file.fileName,
       printer: printer,
@@ -715,8 +747,13 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       format: format,
       fitThermalPrintableWidth: true,
       useWindowsDriver: file.useWindowsDriver,
-      onTiming: onReceiptTiming,
+      onTiming: (stage) {
+        if (stage.startsWith('destinations=')) trace(stage);
+        onReceiptTiming?.call(stage);
+      },
     );
+    trace(result ? 'receipt accepted' : 'receipt failed');
+    return result;
   }
 
   Future<bool> previewSale({

@@ -41,6 +41,21 @@ class AndroidBluetoothPrinter {
       printer.url.startsWith(usbUrlPrefix) ||
       printer.url == sunmiUrl;
 
+  // Native and Bluetooth discovery can expose the same internal printer.
+  // Never collapse arbitrary external printers based on a shared name.
+  static bool isInnerAlias(Printer printer) =>
+      printer.url.startsWith(urlPrefix) &&
+      const {'innerprinter', 'sunmiinnerprinter', 'sunmibuiltinprinter'}
+          .contains(printer.name.toLowerCase().replaceAll(RegExp(r'[ _-]'), ''));
+
+  static List<Printer> uniqueDestinations(Iterable<Printer> printers) {
+    final byUrl = {for (final printer in printers) printer.url: printer};
+    if (byUrl.containsKey(sunmiUrl)) {
+      byUrl.removeWhere((_, printer) => isInnerAlias(printer));
+    }
+    return byUrl.values.toList(growable: false);
+  }
+
   static Future<bool> hasSunmiPrinter() async =>
       supported && await _channel.invokeMethod<bool>('hasSunmiPrinter') == true;
 

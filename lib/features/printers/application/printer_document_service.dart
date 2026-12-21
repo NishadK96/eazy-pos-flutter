@@ -52,13 +52,15 @@ class PrinterDocumentService {
     bool useWindowsDriver = false,
     void Function(String)? onTiming,
   }) async {
-    final destinations = <String, Printer>{
+    final requested = <String, Printer>{
       for (final destination in printers ?? const <Printer>[])
         if (destination.url != 'system-print-dialog')
           destination.url: destination,
       if (printer != null && printer.url != 'system-print-dialog')
         printer.url: printer,
     }.values.toList(growable: false);
+    final destinations = AndroidBluetoothPrinter.uniqueDestinations(requested);
+    onTiming?.call('destinations=${destinations.length} aliases_skipped=${requested.length - destinations.length}');
     if (destinations.isNotEmpty) {
       final driverPdf = useWindowsDriver && WindowsRawThermalPrinter.supported;
       final useWindowsRawThermal =

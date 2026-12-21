@@ -1,3 +1,4 @@
+import 'package:eazy_pos/features/printers/application/android_bluetooth_printer.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/pdf.dart';
@@ -11,6 +12,30 @@ import 'package:eazy_pos/features/kitchen/domain/kitchen_entities.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('saved printers missing from discovery are still removable', () {
+    const state = PrinterState(
+      settings: PrinterSettings(
+        defaultPrinterUrl: 'bluetooth://old',
+        defaultPrinterName: 'InnerPrinter',
+        additionalPrinters: {'sunmi://built-in': 'Internal', 'usb://2': 'Kitchen'},
+      ),
+      printers: [Printer(url: 'sunmi://built-in', name: 'SUNMI')],
+    );
+    expect(state.selectablePrinters.map((p) => p.name),
+        ['InnerPrinter', 'SUNMI', 'Kitchen']);
+    expect(AndroidBluetoothPrinter.uniqueDestinations(state.selectedPrinters)
+        .map((p) => p.url), ['sunmi://built-in', 'usb://2']);
+  });
+
+  test('Bluetooth alone and distinct external devices remain selectable', () {
+    const inner = Printer(url: 'bluetooth://1', name: 'InnerPrinter');
+    const native = Printer(url: 'sunmi://built-in', name: 'SUNMI');
+    const external = Printer(url: 'bluetooth://2', name: 'SUNMI');
+    expect(AndroidBluetoothPrinter.uniqueDestinations([inner]), [inner]);
+    expect(AndroidBluetoothPrinter.uniqueDestinations(
+        [native, inner, external, native]), [native, external]);
+  });
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test('ERP is available for every printer document type', () {
