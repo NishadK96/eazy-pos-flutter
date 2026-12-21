@@ -134,7 +134,7 @@ class AndroidBluetoothPrinter {
       if (sunmi) onTiming?.call('sunmi raster page $pages encoded');
     }
     if (pages == 0) throw StateError('The receipt has no printable pages.');
-    // Feed past the cutter. The SUNMI T2 uses the native cutPaper call
+    // Feed past the cutter. Built-in SUNMI printers use the native cutPaper call
     // after this entire job. USB and Bluetooth use the ESC/POS cut below.
     output.add([
       0x0a,

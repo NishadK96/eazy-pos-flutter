@@ -252,16 +252,13 @@ class MainActivity : FlutterActivity() {
                 try {
                     synchronized(sunmiJobLock) {
                         service.sendRAWData(bytes, null)
-                        // The T2 has a cutter. Keep the cut adjacent to this job,
-                        // after all raster blocks and the existing paper feed.
-                        if (Build.MODEL.trim().equals("T2", ignoreCase = true)) {
-                            try {
-                                service.cutPaper(null)
-                            } catch (error: Exception) {
-                                // The printer already accepted the sale or KOT.
-                                // A cutter fault must never trigger a duplicate.
-                                android.util.Log.w("EazyPOS", "T2 cut request failed", error)
-                            }
+                        // Model strings vary by firmware. Submit one cut after
+                        // the feed, before another job can enter this lock.
+                        try {
+                            service.cutPaper(null)
+                        } catch (error: Exception) {
+                            // A missing cutter must never cause a job reprint.
+                            android.util.Log.w("EazyPOS", "Cut unavailable on ${Build.MODEL}", error)
                         }
                     }
                     runOnUiThread { result.success(true) }
