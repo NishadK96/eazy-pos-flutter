@@ -9359,7 +9359,7 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
                               fontWeight: FontWeight.w900,
                             ).copyWith(
                               fontFamily: hasArabicName
-                                  ? 'NotoKufiArabic'
+                                  ? Theme.of(context).textTheme.bodyMedium?.fontFamilyFallback?.firstOrNull ?? 'NotoKufiArabic'
                                   : null,
                             ),
                       ),
@@ -9382,7 +9382,7 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
                             style: TextStyle(
                               fontWeight: FontWeight.w800,
                               fontFamily: hasArabicName
-                                  ? 'NotoKufiArabic'
+                                  ? Theme.of(context).textTheme.bodyMedium?.fontFamilyFallback?.firstOrNull ?? 'NotoKufiArabic'
                                   : null,
                             ),
                           ),

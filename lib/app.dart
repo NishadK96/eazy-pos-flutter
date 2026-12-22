@@ -1,3 +1,4 @@
+import 'core/theme/font_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -284,8 +285,16 @@ class EazyPosApp extends ConsumerWidget {
   const EazyPosApp({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final desktopTheme = buildTheme();
-    final mobileTheme = buildTheme(compact: true);
+    final locale = ref.watch(localeProvider);
+    return ValueListenableBuilder<FontChoice>(
+      valueListenable: FontPreferences.current,
+      builder: (context, fonts, _) => _application(locale, fonts),
+    );
+  }
+
+  Widget _application(Locale? locale, FontChoice fonts) {
+    final desktopTheme = buildTheme(fonts: fonts);
+    final mobileTheme = buildTheme(compact: true, fonts: fonts);
     return MaterialApp.router(
       title: 'Eazy POS',
       debugShowCheckedModeBanner: false,
@@ -306,7 +315,7 @@ class EazyPosApp extends ConsumerWidget {
           ),
         );
       },
-      locale: ref.watch(localeProvider),
+      locale: locale,
       supportedLocales: const [Locale('en'), Locale('ar')],
       localizationsDelegates: const [
         AppLocalizations.delegate,

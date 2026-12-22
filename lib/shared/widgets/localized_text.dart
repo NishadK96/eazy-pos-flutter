@@ -1,3 +1,4 @@
+import '../../core/theme/font_preferences.dart';
 import 'package:flutter/material.dart' as material;
 
 import '../../core/localization/app_localizations.dart';
@@ -133,6 +134,14 @@ class Text extends material.StatelessWidget {
     material.TextStyle? source,
   ) {
     if (!context.isArabic) return source;
+    // Let Flutter select the face by glyph even in mixed Arabic/Latin labels.
+    final theme = material.Theme.of(context).textTheme.bodyMedium;
+    if (FontPreferences.current.value != FontPreferences.defaults) {
+      return (source ?? const material.TextStyle()).copyWith(
+        fontFamily: theme?.fontFamily,
+        fontFamilyFallback: theme?.fontFamilyFallback,
+      );
+    }
     return (source ?? const material.TextStyle()).copyWith(
       fontFamily: 'NotoKufiArabic',
       fontFamilyFallback: const ['NotoSans'],

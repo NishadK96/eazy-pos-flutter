@@ -1,3 +1,4 @@
+import '../../../core/theme/font_preferences.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -130,6 +131,28 @@ class ConnectorReceiptLayout {
     void Function(String)? onTiming,
   }) async {
     _labelHits = 0;
+    _overrides.clear();
+    if (_spec['contract'] == 'connector-provisional-layout') {
+      final choice = FontPreferences.current.value;
+      for (final entry in {'arabic': choice.arabic, 'latin': choice.english}.entries) {
+        final family = entry.value;
+        if (family == null) continue;
+        for (final bold in [false, true]) {
+          final name = 'Offline-$family-$bold';
+          try {
+            await _fonts.putIfAbsent(name, () async {
+              final loader = FontLoader(name)
+                ..addFont(rootBundle.load(FontPreferences.asset(family, bold)));
+              await loader.load();
+            });
+            _overrides[(entry.key, bold)] = name;
+          } catch (_) {
+            _fonts.remove(name);
+            // Retain the ERP face if a local font cannot be loaded.
+          }
+        }
+      }
+    }
     try {
       await Future.wait(
         _objects(_spec['assets']).map((asset) async {
@@ -631,7 +654,11 @@ class ConnectorReceiptLayout {
     );
   }
 
+  final _overrides = <(String, bool), String>{};
+
   String _family(String script, bool bold) {
+    final override = _overrides[(script, bold)];
+    if (override != null) return override;
     final fonts = _object(_typography['fonts']);
     final assets = _object(_object(fonts[script])['assets']);
     final id = bold ? assets['bold'] ?? assets['regular'] : assets['regular'];

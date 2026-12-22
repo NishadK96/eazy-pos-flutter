@@ -1,3 +1,4 @@
+import 'font_preferences.dart';
 import 'package:flutter/material.dart';
 
 abstract final class AppColors {
@@ -19,7 +20,10 @@ abstract final class AppRadius {
   static const sm = 10.0, md = 16.0, lg = 24.0;
 }
 
-ThemeData buildTheme({bool compact = false}) {
+ThemeData buildTheme({
+  bool compact = false,
+  FontChoice fonts = FontPreferences.defaults,
+}) {
   final scheme = ColorScheme.fromSeed(
     seedColor: AppColors.primary,
     brightness: Brightness.light,
@@ -28,8 +32,8 @@ ThemeData buildTheme({bool compact = false}) {
     useMaterial3: true,
     colorScheme: scheme,
     scaffoldBackgroundColor: AppColors.canvas,
-    fontFamily: 'NotoSans',
-    fontFamilyFallback: const ['NotoKufiArabic'],
+    fontFamily: fonts.english ?? 'NotoSans',
+    fontFamilyFallback: [fonts.arabic ?? 'NotoKufiArabic'],
     visualDensity: compact
         ? const VisualDensity(horizontal: -2, vertical: -2)
         : VisualDensity.compact,
@@ -134,11 +138,12 @@ ThemeData buildTheme({bool compact = false}) {
         padding: const EdgeInsets.symmetric(horizontal: 10),
       ),
     ),
-    dialogTheme: const DialogThemeData(
-      insetPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+    dialogTheme: DialogThemeData(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       titleTextStyle: TextStyle(
         color: AppColors.ink,
-        fontFamily: 'NotoSans',
+        fontFamily: fonts.english ?? 'NotoSans',
+        fontFamilyFallback: [fonts.arabic ?? 'NotoKufiArabic'],
         fontSize: 19,
         fontWeight: FontWeight.w800,
       ),

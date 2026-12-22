@@ -1,29 +1,51 @@
+import '../theme/font_preferences.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 abstract final class PdfFonts {
+  static FontChoice? _loaded;
   static pw.ThemeData? _theme;
   static pw.Font? _latinRegular;
   static pw.Font? _latinBold;
   static pw.Font? _arabicRegular;
   static pw.Font? _arabicBold;
+  static pw.Font? _fallbackRegular;
+  static pw.Font? _fallbackBold;
 
   static Future<pw.ThemeData> arabicTheme() async {
     final cached = _theme;
-    if (cached != null) return cached;
+    final choice = FontPreferences.current.value;
+    if (cached != null && _loaded == choice) return cached;
+    final english = choice.english ?? 'NotoSans';
+    final arabic = choice.arabic ?? 'NotoKufiArabic';
     final regular = pw.Font.ttf(
-      await rootBundle.load('assets/fonts/NotoSans-Regular.ttf'),
+      await rootBundle.load(FontPreferences.asset(english, false)),
     );
     final bold = pw.Font.ttf(
-      await rootBundle.load('assets/fonts/NotoSans-Bold.ttf'),
+      await rootBundle.load(FontPreferences.asset(english, true)),
     );
     final arabicRegular = pw.Font.ttf(
-      await rootBundle.load('assets/fonts/NotoKufiArabic-Regular.ttf'),
+      await rootBundle.load(FontPreferences.asset(arabic, false)),
     );
     final arabicBold = pw.Font.ttf(
-      await rootBundle.load('assets/fonts/NotoKufiArabic-Bold.ttf'),
+      await rootBundle.load(FontPreferences.asset(arabic, true)),
     );
+    // The PDF shaper can emit isolated Arabic presentation forms that
+    // these fonts only map to base letters. Keep a full-coverage fallback.
+    final needsFallback = arabic == 'Almarai' || arabic == 'Tajawal';
+    Future<pw.Font?> fallback(bool bold) async => needsFallback
+        ? pw.Font.ttf(
+            await rootBundle.load(
+              FontPreferences.asset('NotoSansArabic', bold),
+            ),
+          )
+        : null;
+    final fallbackRegular = await fallback(false);
+    final fallbackBold = await fallback(true);
+    _fallbackRegular = fallbackRegular;
+    _fallbackBold = fallbackBold;
+    _loaded = choice;
     _latinRegular = regular;
     _latinBold = bold;
     _arabicRegular = arabicRegular;
@@ -31,7 +53,12 @@ abstract final class PdfFonts {
     return _theme = pw.ThemeData.withFont(
       base: regular,
       bold: bold,
-      fontFallback: [arabicRegular, arabicBold],
+      fontFallback: [
+        arabicRegular,
+        arabicBold,
+        ?fallbackRegular,
+        ?fallbackBold,
+      ],
     );
   }
 
@@ -59,7 +86,13 @@ abstract final class PdfFonts {
     final resolvedStyle = arabic && arabicFont != null
         ? (style ?? const pw.TextStyle()).copyWith(
             font: arabicFont,
-            fontFallback: latinFont == null ? null : [latinFont],
+            fontFallback: [
+              ?latinFont,
+              if (style?.fontWeight == pw.FontWeight.bold)
+                ?_fallbackBold
+              else
+                ?_fallbackRegular,
+            ],
           )
         : style;
     return pw.Text(

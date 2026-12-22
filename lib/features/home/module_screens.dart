@@ -1,3 +1,4 @@
+import '../../core/theme/font_settings.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart' hide Text;
 import 'package:eazy_pos/shared/widgets/localized_text.dart';
@@ -6949,6 +6950,8 @@ class SettingsScreen extends ConsumerWidget {
           const SizedBox(height: 18),
           const AppUpdateSettingsCard(),
           const SizedBox(height: 10),
+          const FontSettings(),
+          const SizedBox(height: 10),
           _PosOperatingModeSettings(
             mode: posMode,
             roleAccess: roleAccess,
@@ -7050,6 +7053,8 @@ class _VanSalesSettings extends ConsumerWidget {
           const Surface(child: CustomerDisplaySetting()),
           const SizedBox(height: 10),
           const AppUpdateSettingsCard(),
+          const SizedBox(height: 10),
+          const FontSettings(),
           const SizedBox(height: 10),
           Surface(
             child: Column(
