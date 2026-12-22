@@ -21,6 +21,7 @@ import '../zatca/presentation/zatca_controller.dart';
 import '../zatca/domain/zatca_entities.dart';
 import '../pos/pos_screen.dart' show showPosCustomerSelector;
 import '../pos/last_cash_sale.dart';
+import '../pos/open_drawer_button.dart';
 
 const destinations = [
   ('/pos', 'POS', Icons.point_of_sale_outlined),
@@ -409,7 +410,9 @@ class _AppShellState extends ConsumerState<AppShell> {
                                   scaffoldKey.currentState?.openDrawer(),
                               icon: const Icon(Icons.menu_rounded),
                             ),
-                            const _EazyPosIcon(size: 36, radius: 9),
+                            if (!showLastCashSale || width >= 450)
+                              const _EazyPosIcon(size: 36, radius: 9),
+                            if (showLastCashSale) const OpenDrawerButton(),
                             const SizedBox(width: 8),
                             if (usesCashRegister)
                               Expanded(
@@ -565,6 +568,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                     const SizedBox(width: 7),
                   ],
                   StatusBadge(context.tr('Online')),
+                  if (showLastCashSale) const OpenDrawerButton(),
                   const _FullscreenButton(compact: true),
                   if (showLastCashSale) const LastCashSaleButton(),
                   IconButton(
@@ -961,7 +965,11 @@ class _AppShellState extends ConsumerState<AppShell> {
                             offlineMode ? Icons.offline_bolt_outlined : Icons.cloud_outlined, size: 18),
                         label: Text(syncLabel),
                       ),
-                      if (width >= 1320) ...[
+                      if (showLastCashSale) ...[
+                        const SizedBox(width: 6),
+                        OpenDrawerButton(expanded: width >= 1320),
+                      ],
+                      if (width >= 1320 && (!showLastCashSale || width >= 1500)) ...[
                         const SizedBox(width: 14),
                         Text(
                           '${now.day}/${now.month}/${now.year}  ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}',

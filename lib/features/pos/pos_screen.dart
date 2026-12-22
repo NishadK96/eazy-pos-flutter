@@ -31,6 +31,7 @@ import '../settings/application/order_type_settings_controller.dart';
 import '../zatca/presentation/zatca_controller.dart';
 import 'customer_display.dart';
 import 'last_cash_sale.dart';
+import 'open_drawer_button.dart';
 import 'rear_customer_display.dart';
 
 bool get _autofocusDialogSearch => switch (defaultTargetPlatform) {
@@ -3501,11 +3502,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
               _quickButton(
                 Icons.point_of_sale_outlined,
                 'Open Drawer',
-                () => ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(context.tr('Cash drawer command is ready.')),
-                  ),
-                ),
+                () => openPosDrawer(context, ref),
               ),
               _quickButton(
                 Icons.more_horiz_rounded,

@@ -9,6 +9,8 @@ import 'package:printing/printing.dart';
 import '../../../core/utils/money.dart';
 import '../../../core/utils/pdf_fonts.dart';
 import '../../../shared/widgets/localized_text.dart';
+import '../../printers/application/printer_document_service.dart';
+import '../../printers/application/windows_raw_thermal_printer.dart';
 import '../domain/cash_register_entities.dart';
 import 'cash_register_controller.dart';
 
@@ -111,7 +113,10 @@ class RegisterReport extends StatelessWidget {
     }
   }
 
-  Future<Uint8List> buildPdf(BuildContext context) async {
+  Future<Uint8List> buildPdf(
+    BuildContext context, {
+    PdfPageFormat? roll,
+  }) async {
     final title = context.tr(
       draft ? 'Draft reconciliation' : 'Register reconciliation',
     );
@@ -131,6 +136,76 @@ class RegisterReport extends StatelessWidget {
     const ink = PdfColors.blueGrey900;
     const muted = PdfColors.blueGrey700;
     const line = PdfColors.blueGrey200;
+
+    if (roll != null) {
+      final strong = pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10);
+      document.addPage(
+        pw.MultiPage(
+          pageFormat: roll,
+          maxPages: 100,
+          margin: pw.EdgeInsets.symmetric(
+            horizontal: 4 * PdfPageFormat.mm,
+            vertical: 5,
+          ),
+          textDirection: direction,
+          build: (_) => [
+            PdfFonts.text('Eazy POS #${summary.registerId}', style: strong),
+            PdfFonts.text(title, style: strong),
+            for (final detail in [location, dateLabel])
+              if (detail.isNotEmpty)
+                PdfFonts.text(detail, style: const pw.TextStyle(fontSize: 9)),
+            for (final row in rows)
+              pw.Column(
+                mainAxisSize: pw.MainAxisSize.min,
+                crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                children: [
+                  pw.Divider(thickness: 0.5, height: 8),
+                  PdfFonts.text(row.first, style: strong),
+                  for (var i = 1; i < row.length; i++)
+                    pw.Row(
+                      children: [
+                        pw.Expanded(
+                          flex: 4,
+                          child: PdfFonts.text(
+                            headers[i],
+                            style: const pw.TextStyle(fontSize: 9),
+                          ),
+                        ),
+                        pw.Expanded(
+                          flex: 6,
+                          child: PdfFonts.text(
+                            row[i],
+                            textAlign: rtl
+                                ? pw.TextAlign.left
+                                : pw.TextAlign.right,
+                            style: const pw.TextStyle(fontSize: 9),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            if (note.trim().isNotEmpty) ...[
+              pw.Divider(thickness: 0.5),
+              PdfFonts.text(noteTitle, style: strong),
+              for (final paragraph in _pdfNoteLines(note))
+                for (
+                  var offset = 0;
+                  offset < paragraph.runes.length;
+                  offset += 200
+                )
+                  PdfFonts.text(
+                    String.fromCharCodes(
+                      paragraph.runes.skip(offset).take(200),
+                    ),
+                    style: const pw.TextStyle(fontSize: 9),
+                  ),
+            ],
+          ],
+        ),
+      );
+      return document.save();
+    }
 
     document.addPage(
       pw.MultiPage(
@@ -252,16 +327,62 @@ class RegisterReport extends StatelessWidget {
     return document.save();
   }
 
+  static final _printing = <String>{};
+
   Future<void> print(BuildContext context) async {
+    final name = 'Register-${summary.registerId}${draft ? '-draft' : ''}.pdf';
+    if (WindowsRawThermalPrinter.supported) {
+      final rtl = Directionality.of(context) == TextDirection.rtl;
+      final paper = await showDialog<String>(
+        context: context,
+        builder: (dialog) => SimpleDialog(
+          title: Text(rtl ? 'مقاس ورق التقرير' : 'Report paper size'),
+          children: [
+            for (final size in ['80mm', '58mm', 'A4'])
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(dialog, size),
+                child: Text(
+                  size == 'A4'
+                      ? (rtl ? 'A4 أو PDF' : 'A4 or PDF')
+                      : (rtl
+                            ? 'طابعة حرارية $size (ESC/POS)'
+                            : '$size thermal (ESC/POS)'),
+                ),
+              ),
+          ],
+        ),
+      );
+      if (!context.mounted || paper == null) return;
+      if (paper != 'A4') {
+        final printer = await Printing.pickPrinter(
+          context: context,
+          title: rtl
+              ? 'اختر الطابعة الحرارية'
+              : 'Select $paper thermal printer',
+        );
+        if (printer == null || !context.mounted) return;
+        final format = PrinterDocumentService.formatFor(paper);
+        final accepted = await PrinterDocumentService.printPdfBytes(
+          await buildPdf(context, roll: format),
+          printer: printer,
+          name: name,
+          format: format,
+          fitThermalPrintableWidth: true,
+        );
+        if (!accepted) throw StateError('Register print rejected');
+        return;
+      }
+    }
     final bytes = await buildPdf(context);
     await Printing.layoutPdf(
       format: PdfPageFormat.a4,
-      name: 'Register-${summary.registerId}${draft ? '-draft' : ''}.pdf',
+      name: name,
       onLayout: (_) async => bytes,
     );
   }
 
   Future<void> printWithFeedback(BuildContext context) async {
+    if (!_printing.add(summary.registerId)) return;
     try {
       await print(context);
     } catch (_) {
@@ -269,6 +390,8 @@ class RegisterReport extends StatelessWidget {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Unable to print register report.')),
         );
+    } finally {
+      _printing.remove(summary.registerId);
     }
   }
 

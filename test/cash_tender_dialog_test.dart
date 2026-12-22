@@ -1,9 +1,34 @@
 import 'package:eazy_pos/shared/widgets/cash_tender_dialog.dart';
+import 'package:eazy_pos/features/pos/open_drawer_button.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('drawer shortcut sends one pulse without a sale on double tap', (tester) async {
+    const channel = MethodChannel('com.eazy.pos/bluetooth_printer');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final commands = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      commands.add(call.method);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const ProviderScope(child: MaterialApp(
+      home: Scaffold(body: Row(children: [
+        OpenDrawerButton(), OpenDrawerButton(expanded: true),
+      ])),
+    )));
+    await tester.tap(find.byTooltip('Open Drawer'));
+    await tester.tap(find.text('Open Drawer'));
+    await tester.pumpAndSettle();
+    expect(commands, ['hasSunmiPrinter', 'openSunmiDrawer']);
+    expect(find.text('Drawer command sent.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('cash denominations accumulate and display change', (
     tester,
   ) async {

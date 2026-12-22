@@ -18,21 +18,25 @@ Future<void> showCashChange(BuildContext context, int total) async {
   }
 }
 
-// Both cashier entry points share one in-flight command and cooldown.
+// All cashier entry points share one in-flight command and cooldown.
 bool _openingDrawer = false;
 
-Future<void> requestCashDrawer(BuildContext context) async {
-  if (_openingDrawer || !AndroidBluetoothPrinter.supported) return;
+Future<void> requestCashDrawer(BuildContext context, {
+  Future<bool?> Function()? manualCommand,
+}) async {
+  if (_openingDrawer || (manualCommand == null && !AndroidBluetoothPrinter.supported)) return;
   _openingDrawer = true;
   try {
-    try {
-      if (!await AndroidBluetoothPrinter.hasSunmiPrinter()) return;
-    } on Exception {
-      return;
-    }
     var sent = false;
     try {
-      sent = await AndroidBluetoothPrinter.openSunmiDrawer();
+      if (manualCommand != null) {
+        final result = await manualCommand();
+        if (result == null) return;
+        sent = result;
+      } else {
+        if (!await AndroidBluetoothPrinter.hasSunmiPrinter()) return;
+        sent = await AndroidBluetoothPrinter.openSunmiDrawer();
+      }
     } on Exception {
       // A disconnected service must not change or retry the sale.
     }
