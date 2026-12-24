@@ -41,6 +41,11 @@ class PrinterSettingsScreen extends ConsumerWidget {
                     : Column(mainAxisSize: MainAxisSize.min, children: [
                         Text(state.message!),
                         TextButton(onPressed: controller.load, child: const Text('Retry')),
+                        if (controller.canRecover)
+                          OutlinedButton(
+                            onPressed: controller.recover,
+                            child: const Text('Open with defaults (keep original settings)'),
+                          ),
                       ]),
               )
             : LayoutBuilder(

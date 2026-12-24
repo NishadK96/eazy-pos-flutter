@@ -84,14 +84,15 @@ class PrinterState {
 }
 
 final printerSettingsRepositoryProvider = Provider(
-  (_) => PrinterSettingsRepository(),
+  (_) => PrinterSettingsRepository.forPlatform(),
 );
 
 final printerControllerProvider =
     NotifierProvider<PrinterController, PrinterState>(PrinterController.new);
 
 class PrinterController extends Notifier<PrinterState> {
-  late final PrinterSettingsRepository _repository;
+  late PrinterSettingsRepository _repository;
+  bool get canRecover => _repository.file != null;
 
   @override
   PrinterState build() {
@@ -106,9 +107,14 @@ class PrinterController extends Notifier<PrinterState> {
     final PrinterSettings settings;
     try {
       settings = await _repository.load().timeout(const Duration(seconds: 8));
-    } catch (_) {
+    } catch (error) {
       if (ref.mounted) {
-        state = state.copyWith(message: 'Could not read saved printer settings.');
+        final reason = switch (error) {
+          TimeoutException() => 'Read timed out',
+          FormatException() || TypeError() => 'Invalid saved data',
+          _ => 'Storage unavailable',
+        };
+        state = state.copyWith(message: 'Could not read saved printer settings. ($reason)');
       }
       return;
     }
@@ -117,9 +123,30 @@ class PrinterController extends Notifier<PrinterState> {
     await scan();
   }
 
+  Future<void> recover() async {
+    if (!canRecover || !state.loading || state.message == null) return;
+    state = state.copyWith(clearMessage: true);
+    try {
+      await _repository.file!.backup();
+      if (!ref.mounted) return;
+      state = const PrinterState(loading: false);
+      await scan();
+    } catch (_) {
+      if (ref.mounted) {
+        state = state.copyWith(message: 'Could not back up printer settings. Check storage access.');
+      }
+    }
+  }
+
   Future<void> update(PrinterSettings settings) async {
     state = state.copyWith(settings: settings, clearMessage: true);
-    await _repository.save(settings);
+    try {
+      await _repository.save(settings);
+    } catch (_) {
+      if (ref.mounted) {
+        state = state.copyWith(message: 'Printer changes are in memory only. Could not save to disk.');
+      }
+    }
   }
 
   Future<void> scan() async {
