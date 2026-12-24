@@ -15,6 +15,9 @@ class StartupSyncFailure extends ApiException {
   StartupSyncFailure(this.step, this.elapsed, Object cause)
     : occurredAt = DateTime.now().toUtc(),
       category = switch (cause) {
+        CatalogPageTimeout() =>
+          'Timeout (page ${cause.page}, requested ${cause.pageSize} per page, '
+              '${cause.loaded} rows loaded, ${cause.attempts} attempts)',
         TimeoutException() => 'Timeout',
         http.ClientException() => 'Network request failed',
         ApiException(:final statusCode) when statusCode != null =>
@@ -39,21 +42,6 @@ class EazyErpBackendRepository implements BackendRepository {
   @override
   Future<List<Category>> categories(String accessToken) =>
       _api.categories(accessToken);
-
-  Future<T> _retryStartupLookup<T>(Future<T> Function() load) async {
-    try {
-      return await load();
-    } catch (error) {
-      final retryable =
-          error is http.ClientException ||
-          error is TimeoutException ||
-          error is ApiException &&
-              const {502, 503, 504}.contains(error.statusCode);
-      if (!retryable) rethrow;
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      return load();
-    }
-  }
 
   @override
   Future<void> createCategory({
@@ -150,7 +138,7 @@ class EazyErpBackendRepository implements BackendRepository {
       Future<List<Map<String, dynamic>>> Function(String) fetch,
       List<T> Function(List<Map<String, dynamic>>) decode,
     ) async {
-      final rows = await _retryStartupLookup(() => fetch(accessToken));
+      final rows = await fetch(accessToken);
       final result = decode(rows);
       onCatalogLoaded?.call(kind, rows);
       return result;
@@ -163,7 +151,7 @@ class EazyErpBackendRepository implements BackendRepository {
     }) async {
       final stopwatch = Stopwatch()..start();
       try {
-        return await (retry ? _retryStartupLookup(load) : load());
+        return await (retry ? retryStartupLookup(load) : load());
       } catch (error) {
         throw StartupSyncFailure(step, stopwatch.elapsed, error);
       }

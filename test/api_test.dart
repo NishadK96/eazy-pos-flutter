@@ -28,7 +28,6 @@ void main() {
     expect(access.allowsLocation('BRANCH'), isFalse);
   });
 
-
   test(
     'saved quotation update preserves line identity and omits advances',
     () async {
@@ -177,7 +176,6 @@ void main() {
     },
   );
 
-
   test('paid kitchen receipt survives sale response wrappers', () async {
     const receipt = {'state': 'ready', 'server_transaction_id': 58100};
     for (final body in [
@@ -247,14 +245,14 @@ void main() {
     ]);
   });
 
-  test('customer catalog refresh uses one request', () async {
+  test('small customer catalog uses one bounded request', () async {
     var requests = 0;
     final api = Api(
       client: MockClient((request) async {
         final query = request.url.queryParameters;
         expect(query['type'], 'customer');
-        expect(query['per_page'], '-1');
-        expect(query['page'], isNull);
+        expect(query['per_page'], '100');
+        expect(query['page'], '1');
         requests++;
         return http.Response(
           jsonEncode({
@@ -271,6 +269,53 @@ void main() {
     expect(requests, 1);
     expect(customers.map((item) => item.id), ['1', '2']);
   });
+
+  test('customer sync retries only the timed out page', () async {
+    final pages = <int>[];
+    final api = Api(
+      client: MockClient((request) async {
+        final query = request.url.queryParameters;
+        expect(query['type'], 'customer');
+        final page = int.parse(query['page']!);
+        pages.add(page);
+        if (pages.length == 2) throw TimeoutException('slow page');
+        return http.Response(
+          jsonEncode({
+            'data': List.generate(
+              page == 3 ? 1 : 100,
+              (i) => {'id': '${(page - 1) * 100 + i}', 'name': 'Customer'},
+            ),
+            'meta': {'last_page': 3},
+          }),
+          200,
+        );
+      }),
+    );
+    final customers = await api.customers('token');
+    expect(pages, [1, 2, 2, 3]);
+    expect(customers.map((c) => c.id), List.generate(201, (i) => '$i'));
+  });
+
+  test(
+    'customer sync never returns partial data after a failed page',
+    () async {
+      final api = Api(
+        client: MockClient((request) async {
+          if (request.url.queryParameters['page'] == '1') {
+            return http.Response(
+              '{"data":[{"id":1}],"links":{"next":"more"}}',
+              200,
+            );
+          }
+          return http.Response('{}', 401);
+        }),
+      );
+      await expectLater(
+        api.customerCatalogRows('token'),
+        throwsA(isA<ApiException>()),
+      );
+    },
+  );
   test(
     'sales history fetches only the requested finalized invoice page',
     () async {
@@ -1473,12 +1518,83 @@ void main() {
     expect(rows.last['kind'], 'payment');
   });
 
+  test(
+    'product timeout reports progress without restarting the catalog',
+    () async {
+      final pages = <String?>[];
+      final api = Api(
+        client: MockClient((request) async {
+          pages.add(request.url.queryParameters['page']);
+          if (pages.length == 1) {
+            return http.Response(
+              '{"data":[{"id":1}],"meta":{"last_page":2}}',
+              200,
+            );
+          }
+          throw TimeoutException('slow connection');
+        }),
+      );
+      await expectLater(
+        api.productCatalogRows('token'),
+        throwsA(
+          isA<CatalogPageTimeout>()
+              .having((e) => e.page, 'page', 2)
+              .having((e) => e.loaded, 'loaded', 1)
+              .having((e) => e.attempts, 'attempts', 2),
+        ),
+      );
+      expect(pages, ['1', '2', '2']);
+    },
+  );
+
+  test('large catalog retries only the interrupted page in order', () async {
+    final pages = <int>[];
+    final api = Api(
+      client: MockClient((request) async {
+        final query = request.url.queryParameters;
+        final page = int.parse(query['page']!);
+        expect(query['per_page'], '100');
+        pages.add(page);
+        if (page == 49 && pages.length == 49) {
+          return http.Response('{}', 503);
+        }
+        return http.Response(
+          jsonEncode({
+            'data': List.generate(
+              page == 51 ? 7 : 100,
+              (i) => {'id': (page - 1) * 100 + i},
+            ),
+            'links': {'next': page == 51 ? null : 'next'},
+          }),
+          200,
+        );
+      }),
+    );
+    final rows = await api.productCatalogRows('token');
+    expect(pages, [...List.generate(49, (i) => i + 1), 49, 50, 51]);
+    expect(rows.map((row) => row['id']), List.generate(5007, (i) => i));
+  });
+
+  test('catalog keeps the smaller page size after ERP rejection', () async {
+    final requests = <String>[];
+    final api = Api(
+      client: MockClient((request) async {
+        final query = request.url.queryParameters;
+        requests.add('${query['page']}/${query['per_page']}');
+        if (requests.length == 1) return http.Response('{}', 422);
+        return http.Response('{"data":[],"meta":{"last_page":2}}', 200);
+      }),
+    );
+    await api.productCatalogRows('token');
+    expect(requests, ['1/100', '1/25', '2/25']);
+  });
+
   test('product catalog loads all numbered pages', () async {
     final requestedPages = <String?>[];
     final api = Api(
       client: MockClient((request) async {
         final query = request.url.queryParameters;
-        expect(query['per_page'], '25');
+        expect(query['per_page'], '100');
         final page = query['page'];
         requestedPages.add(page);
         return http.Response(
@@ -1499,7 +1615,7 @@ void main() {
       client: MockClient((request) async {
         expect(request.method, 'GET');
         expect(request.headers['Authorization'], 'Bearer token-123');
-        expect(request.url.queryParameters['per_page'], '25');
+        expect(request.url.queryParameters['per_page'], '100');
         expect(request.url.queryParameters['page'], '1');
         return http.Response(
           '''

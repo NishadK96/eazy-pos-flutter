@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart'
+    show compute, defaultTargetPlatform, TargetPlatform, kIsWeb, ValueNotifier;
+import '../../../apis/catalog_download.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../config.dart';
@@ -41,6 +44,8 @@ class BackendController extends AsyncNotifier<void> {
   String? _pendingQuotationFingerprint;
   String? _pendingQuotationTransactionId;
   int _insightsGeneration = 0;
+  final catalogStatus =
+      ValueNotifier<({String message, void Function()? retry})?>(null);
 
   void _requireAdvancePermissions() {
     final access = ref.read(posRoleAccessProvider).asData?.value.access;
@@ -58,6 +63,14 @@ class BackendController extends AsyncNotifier<void> {
   @override
   Future<void> build() async {
     final generation = ++_insightsGeneration;
+    final background =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+    if (background) {
+      scheduleMicrotask(() {
+        if (ref.mounted && generation == _insightsGeneration)
+          catalogStatus.value = null;
+      });
+    }
     // A rotated access token keeps the same account and startup data.
     ref.watch(_backendSessionProvider);
     final token = await ref.read(authControllerProvider.future);
@@ -92,7 +105,9 @@ class BackendController extends AsyncNotifier<void> {
           prefs = await SharedPreferences.getInstance();
           final raw = prefs.getString(cacheKey);
           if (raw != null) {
-            final data = jsonDecode(raw) as Map<String, dynamic>;
+            final data = (raw.length >= 512000
+                ? await compute(_decodeStartupCatalog, raw)
+                : _decodeStartupCatalog(raw));
             final products = api.decodeCatalogProducts(
               (data['products'] as List).cast<Map<String, dynamic>>(),
             );
@@ -113,8 +128,10 @@ class BackendController extends AsyncNotifier<void> {
           .read(backendRepositoryProvider)
           .load(
             token,
-            cachedProducts: cachedProducts,
-            cachedCustomers: cachedCustomers,
+            cachedProducts:
+                cachedProducts ?? (background ? const <Product>[] : null),
+            cachedCustomers:
+                cachedCustomers ?? (background ? const <Customer>[] : null),
             onCatalogLoaded: (kind, data) => rows[kind] = data,
           );
       if (!ref.mounted || generation != _insightsGeneration) return;
@@ -134,7 +151,13 @@ class BackendController extends AsyncNotifier<void> {
         taxes: snapshot.taxes,
         brands: snapshot.brands,
       );
-      if (prefs != null && cacheKey != null) {
+      if (background &&
+          (cachedAt == null ||
+              DateTime.now().difference(cachedAt) >=
+                  const Duration(minutes: 5))) {
+        _startWindowsCatalog(generation, prefs, cacheKey);
+        if (cachedProducts == null) return;
+      } else if (prefs != null && cacheKey != null) {
         if (rows.length == 2) {
           unawaited(_persistCatalog(prefs, cacheKey, rows));
         } else if (cachedAt == null ||
@@ -163,16 +186,120 @@ class BackendController extends AsyncNotifier<void> {
     }
   }
 
+  void _startWindowsCatalog(
+    int generation,
+    SharedPreferences? prefs,
+    String? key,
+  ) {
+    bool active() => ref.mounted && generation == _insightsGeneration;
+    void report(String message, [void Function()? retry]) {
+      if (active()) catalogStatus.value = (message: message, retry: retry);
+    }
+
+    final download = CatalogDownload(active, (kind, count, total) {
+      report('Syncing $kind  $count${total == null ? "" : " / $total"}');
+    }, key: key);
+    var busy = false;
+    Future<void> run() async {
+      if (busy || !active()) return;
+      busy = true;
+      var step = 'products';
+      report('Syncing products…');
+      try {
+        final api = ref.read(apiProvider);
+        final token = await _token();
+        download.check();
+        final productRows = await api.productCatalogRows(
+          token,
+          download: download,
+        );
+        download.check();
+        step = 'customers';
+        report('Syncing customers…');
+        final customerRows = await api.customerCatalogRows(
+          token,
+          download: download,
+        );
+        download.check();
+        report('Preparing catalog…');
+        final products = <Product>[];
+        final customers = <Customer>[];
+        for (var i = 0; i < productRows.length; i += 250) {
+          products.addAll(
+            api.decodeCatalogProducts(
+              productRows.sublist(i, min(i + 250, productRows.length)),
+            ),
+          );
+          await Future<void>.delayed(Duration.zero);
+          download.check();
+        }
+        for (var i = 0; i < customerRows.length; i += 250) {
+          customers.addAll(
+            api.decodeCatalogCustomers(
+              customerRows.sublist(i, min(i + 250, customerRows.length)),
+            ),
+          );
+          await Future<void>.delayed(Duration.zero);
+          download.check();
+        }
+        if (ref
+                .read(offlinePosControllerProvider)
+                .asData
+                ?.value
+                .offlineCheckout !=
+            true) {
+          ref
+              .read(appStoreProvider.notifier)
+              .replaceOnlineCatalog(products, customers);
+        }
+        if (prefs != null && key != null) {
+          await _persistCatalog(prefs, key, {
+            'products': productRows,
+            'customers': customerRows,
+          });
+        }
+        download.check();
+        await download.complete();
+        if (!active()) return;
+        catalogStatus.value = null;
+        unawaited(
+          _refreshInsights(
+            token,
+            generation: generation,
+            products: products,
+            customers: customers,
+          ),
+        );
+      } catch (error) {
+        if (!active()) return;
+        final detail = error is CatalogPageTimeout
+            ? ' on page ${error.page}'
+            : error is ApiException && error.statusCode != null
+            ? ' (HTTP ${error.statusCode})'
+            : '';
+        report('Could not sync $step$detail', run);
+      } finally {
+        busy = false;
+      }
+    }
+
+    unawaited(run());
+  }
+
   Future<void> _persistCatalog(
     SharedPreferences prefs,
     String key,
     Map<String, List<Map<String, dynamic>>> rows,
   ) async {
     try {
-      await prefs.setString(
-        key,
-        jsonEncode({...rows, 'saved_at': DateTime.now().toIso8601String()}),
-      );
+      final generation = _insightsGeneration;
+      final payload = {...rows, 'saved_at': DateTime.now().toIso8601String()};
+      final encoded = (rows['products']?.length ?? 0) >= 500
+          ? await compute(_encodeStartupCatalog, payload)
+          : jsonEncode(payload);
+      if (ref.mounted && generation == _insightsGeneration) {
+        await prefs.setString(key, encoded);
+      }
     } catch (_) {
       // Browser or device storage can be full. The in-memory catalog is usable.
     }
@@ -1232,3 +1359,9 @@ class BackendController extends AsyncNotifier<void> {
     return token;
   }
 }
+
+Map<String, dynamic> _decodeStartupCatalog(String raw) =>
+    jsonDecode(raw) as Map<String, dynamic>;
+
+String _encodeStartupCatalog(Map<String, dynamic> payload) =>
+    jsonEncode(payload);

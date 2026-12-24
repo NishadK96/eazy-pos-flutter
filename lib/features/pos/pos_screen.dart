@@ -8948,8 +8948,14 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
             })
             .followedBy(_remoteMatches)
             .fold(
-              <String, Customer>{},
-              (items, customer) => items..[customer.id] = customer,
+              <Object, Customer>{},
+              (items, customer) {
+                // Missing IDs must not collapse unrelated customers into one row.
+                final key = customer.hasValidBackendId || customer.id == 'walkin'
+                    ? customer.id
+                    : Object();
+                return items..[key] = customer;
+              },
             )
             .values
             .toList(growable: false)

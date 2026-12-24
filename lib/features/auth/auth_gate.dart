@@ -57,7 +57,54 @@ class AuthGate extends ConsumerWidget {
           ),
           data: (_) => WindowsUpdateGate(
             accessToken: token,
-            child: AppShell(child: child),
+            child: !kIsWeb && defaultTargetPlatform == TargetPlatform.windows
+                ? Column(
+                    children: [
+                      ValueListenableBuilder(
+                        valueListenable: ref
+                            .watch(backendControllerProvider.notifier)
+                            .catalogStatus,
+                        builder: (context, status, _) {
+                          if (status == null) return const SizedBox.shrink();
+                          final retry = status.retry;
+                          final colors = Theme.of(context).colorScheme;
+                          return Material(
+                            color: retry == null
+                                ? colors.primaryContainer
+                                : colors.errorContainer,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 6,
+                              ),
+                              child: Row(
+                                children: [
+                                  if (retry == null)
+                                    const SizedBox.square(
+                                      dimension: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  else
+                                    const Icon(Icons.cloud_off, size: 18),
+                                  const SizedBox(width: 12),
+                                  Expanded(child: Text(status.message)),
+                                  if (retry != null)
+                                    TextButton(
+                                      onPressed: retry,
+                                      child: const Text('Retry'),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      Expanded(child: AppShell(child: child)),
+                    ],
+                  )
+                : AppShell(child: child),
           ),
         );
       },

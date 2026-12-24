@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'catalog_download.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:collection/collection.dart';
@@ -647,14 +648,16 @@ class Api {
     return CashRegisterSummary.fromJson(_map(payload['summary']));
   }
 
-  Future<List<Map<String, dynamic>>> productCatalogRows(String accessToken) =>
-      _getAllPages(
-        Uri.parse(ApiEndPoints.productsUrl).replace(
-          queryParameters: const {'per_page': '25'},
-        ),
-        accessToken,
-        'products',
-      );
+  Future<List<Map<String, dynamic>>> productCatalogRows(
+    String accessToken, {
+    CatalogDownload? download,
+  }) => _getAllPages(
+    Uri.parse(ApiEndPoints.productsUrl),
+    accessToken,
+    'products',
+    startupCatalog: true,
+    download: download,
+  );
 
   List<Product> decodeCatalogProducts(List<Map<String, dynamic>> rows) =>
       rows.map(_productFromJson).toList(growable: false);
@@ -1243,11 +1246,20 @@ class Api {
     _requireObject(response, 'catalog operation');
   }
 
-  Future<List<Map<String, dynamic>>> customerCatalogRows(String accessToken) {
+  Future<List<Map<String, dynamic>>> customerCatalogRows(
+    String accessToken, {
+    CatalogDownload? download,
+  }) {
     final uri = Uri.parse(
       ApiEndPoints.customersUrl,
-    ).replace(queryParameters: const {'type': 'customer', 'per_page': '-1'});
-    return _getDataList(uri, accessToken, 'customers');
+    ).replace(queryParameters: const {'type': 'customer'});
+    return _getAllPages(
+      uri,
+      accessToken,
+      'customers',
+      startupCatalog: true,
+      download: download,
+    );
   }
 
   List<Customer> decodeCatalogCustomers(List<Map<String, dynamic>> rows) =>
@@ -5044,29 +5056,108 @@ class Api {
   Future<List<Map<String, dynamic>>> _getAllPages(
     Uri uri,
     String accessToken,
-    String resource,
-  ) async {
+    String resource, {
+    bool startupCatalog = false,
+    CatalogDownload? download,
+  }) async {
     final items = <Map<String, dynamic>>[];
     var page = 1;
     var lastPage = 1;
-    do {
+    var pageSize = 100;
+    var attempt = 0;
+    Future<Map<String, dynamic>> fetchPage() async {
+      download?.check();
+      attempt++;
+      final limit = startupCatalog
+          ? Duration(seconds: attempt == 1 ? 30 : 60)
+          : const Duration(seconds: 20);
       final response = await _client
           .get(
             uri.replace(
-              queryParameters: {...uri.queryParameters, 'page': '$page'},
+              queryParameters: {
+                ...uri.queryParameters,
+                if (startupCatalog) 'per_page': '$pageSize',
+                'page': '$page',
+              },
             ),
             headers: _authorizedHeaders(accessToken),
           )
-          .timeout(const Duration(seconds: 20));
-      final json = _requireObject(response, resource);
+          .timeout(limit);
+      return _requireObject(response, resource);
+    }
+
+    Future<Map<String, dynamic>> loadPage() async {
+      if (!startupCatalog) return fetchPage();
+      final saved = await download?.read(resource, page, pageSize);
+      if (saved != null) return saved;
+      attempt = 0;
+      try {
+        return await retryStartupLookup(fetchPage);
+      } on TimeoutException {
+        throw CatalogPageTimeout(page, pageSize, items.length, attempt);
+      }
+    }
+
+    do {
+      Map<String, dynamic> json;
+      try {
+        json = await loadPage();
+      } on ApiException catch (error) {
+        // Only change page size before accepting rows, to keep offsets stable.
+        if (!startupCatalog ||
+            page != 1 ||
+            !const {400, 413, 422}.contains(error.statusCode)) {
+          rethrow;
+        }
+        pageSize = 25;
+        json = await loadPage();
+      }
       final data = json['data'];
       if (data is! List) throw ApiException('Invalid $resource response.');
       items.addAll(data.whereType<Map<String, dynamic>>());
       final links = _map(json['links']);
+      final meta = _map(json['meta']);
+      final total = int.tryParse('${meta['total'] ?? json['total']}');
+      final numberedLast = int.tryParse(
+        '${meta['last_page'] ?? json['last_page']}',
+      );
+      // Older customer endpoints may omit pagination information entirely.
+      // A full first page alone is not safe to cache as the whole directory.
+      if (resource == 'customers' &&
+          page == 1 &&
+          data.length >= pageSize &&
+          !links.containsKey('next') &&
+          numberedLast == null &&
+          !json.containsKey('next_page_url')) {
+        return retryStartupLookup(
+          () => _getDataList(
+            uri.replace(
+              queryParameters: {...uri.queryParameters, 'per_page': '-1'},
+            ),
+            accessToken,
+            resource,
+          ),
+        );
+      }
       lastPage = links.containsKey('next')
           ? (links['next'] == null ? page : page + 1)
-          : int.tryParse(_map(json['meta'])['last_page']?.toString() ?? '') ??
-                page;
+          : numberedLast ?? (json['next_page_url'] == null ? page : page + 1);
+      if (download != null) {
+        if (data.length != data.whereType<Map<String, dynamic>>().length ||
+            (page >= lastPage && total != null && total != items.length) ||
+            (data.isEmpty && page < lastPage)) {
+          await download.complete();
+          throw ApiException('Incomplete $resource page.');
+        }
+        await download.accept(
+          resource,
+          page,
+          pageSize,
+          json,
+          items.length,
+          total,
+        );
+      }
       page++;
     } while (page <= lastPage);
     return items;
@@ -5191,4 +5282,26 @@ class ApiException implements Exception {
   final Map<String, dynamic> validationErrors;
   @override
   String toString() => message;
+}
+
+class CatalogPageTimeout extends TimeoutException {
+  CatalogPageTimeout(this.page, this.pageSize, this.loaded, this.attempts)
+    : super('Catalog page timed out');
+
+  final int page, pageSize, loaded, attempts;
+}
+
+Future<T> retryStartupLookup<T>(Future<T> Function() load) async {
+  try {
+    return await load();
+  } catch (error) {
+    final retryable =
+        error is http.ClientException ||
+        error is TimeoutException ||
+        error is ApiException &&
+            const {502, 503, 504}.contains(error.statusCode);
+    if (!retryable) rethrow;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    return load();
+  }
 }
