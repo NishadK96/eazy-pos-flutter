@@ -1063,6 +1063,8 @@ const Map<String, String> _ar = {
       'جارٍ تجهيز الفاتورة وإرسالها إلى الطابعة…',
   'Sending to printer…': 'جارٍ الإرسال إلى الطابعة…',
   'Print failed': 'فشلت الطباعة',
+  'Check invoice permissions, then reprint from Sales. Do not charge again.':
+      'تحقق من صلاحيات الفاتورة ثم أعد طباعتها من المبيعات. لا تحصّل المبلغ مرة أخرى.',
   'Add an item before editing its price.': 'أضف صنفاً قبل تعديل سعره.',
   'Add an item before adding a discount.': 'أضف صنفاً قبل إضافة الخصم.',
   'Scanner input is ready through the search field.':

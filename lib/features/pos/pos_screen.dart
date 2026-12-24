@@ -8712,6 +8712,9 @@ class _CurrentOrder extends ConsumerWidget {
       final printingLabel = sheetContext.tr('Printing…');
       final printingOffLabel = sheetContext.tr('Printing off');
       final printFailedLabel = sheetContext.tr('Print failed');
+      final reprintLabel = sheetContext.tr(
+        'Check invoice permissions, then reprint from Sales. Do not charge again.',
+      );
       final availableOrderTypes = ref.read(orderTypeSettingsProvider).apply();
       final selectedOrderType = ref.read(_retailOrderTypeProvider);
       final sale = await ref
@@ -8763,10 +8766,14 @@ class _CurrentOrder extends ConsumerWidget {
               arabic: isArabic,
             );
       } catch (printError) {
+        final denied = printError is ApiException && printError.statusCode == 403;
+        messenger.hideCurrentSnackBar();
         messenger.showSnackBar(
           SnackBar(
+            duration: const Duration(seconds: 10),
             content: Text(
-              '$saleCompleteLabel • $printFailedLabel: $printError',
+              '$saleCompleteLabel • ${sale.invoiceNo} • $printFailedLabel: $printError'
+              '${denied ? ' $reprintLabel' : ''}',
             ),
           ),
         );

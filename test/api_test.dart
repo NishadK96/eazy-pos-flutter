@@ -2429,6 +2429,19 @@ void main() {
     },
   );
 
+  test('invoice access denial preserves 403 without resubmitting a sale', () async {
+    final requests = <String>[];
+    final api = Api(client: MockClient((request) async {
+      requests.add('${request.method} ${request.url.path}');
+      return http.Response('{"message":"Unauthorized action."}', 403);
+    }));
+    await expectLater(
+      api.finalizedSaleInvoicePdf('token', '611'),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
+    );
+    expect(requests, ['GET /connector/api/sell/611/pdf']);
+  });
+
   test('ERP preview and finalized sale endpoints return PDF bytes', () async {
     final paths = <String>[];
     final queries = <Map<String, String>>[];

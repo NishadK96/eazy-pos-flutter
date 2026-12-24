@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'windows_printer_scan_stub.dart'
+    if (dart.library.io) 'windows_printer_scan_io.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:printing/printing.dart';
 import 'android_bluetooth_printer.dart';
@@ -98,8 +101,18 @@ class PrinterController extends Notifier<PrinterState> {
   }
 
   Future<void> load() async {
+    if (!ref.mounted) return;
     state = state.copyWith(loading: true, clearMessage: true);
-    final settings = await _repository.load();
+    final PrinterSettings settings;
+    try {
+      settings = await _repository.load().timeout(const Duration(seconds: 8));
+    } catch (_) {
+      if (ref.mounted) {
+        state = state.copyWith(message: 'Could not read saved printer settings.');
+      }
+      return;
+    }
+    if (!ref.mounted) return;
     state = state.copyWith(settings: settings, loading: false);
     await scan();
   }
@@ -110,6 +123,7 @@ class PrinterController extends Notifier<PrinterState> {
   }
 
   Future<void> scan() async {
+    if (state.scanning) return;
     state = state.copyWith(scanning: true, clearMessage: true);
     if (kIsWeb) {
       state = state.copyWith(
@@ -130,15 +144,22 @@ class PrinterController extends Notifier<PrinterState> {
     final printers = <Printer>[];
     String? message;
     try {
-      final info = await Printing.info();
-      if (info.canListPrinters) {
+      if (defaultTargetPlatform == TargetPlatform.windows) {
+        printers.addAll(await listWindowsPrinters().timeout(const Duration(seconds: 8)));
+      } else if ((await Printing.info()).canListPrinters) {
         printers.addAll(
           (await Printing.listPrinters()).where((p) => p.isAvailable),
         );
       }
+    } on TimeoutException {
+      if (!ref.mounted) return;
+      state = state.copyWith(scanning: false,
+          message: 'Printer scan timed out. Saved printers are still available. Try scanning again.');
+      return;
     } catch (_) {
       message = 'Could not discover system printers.';
     }
+    if (!ref.mounted) return;
     if (AndroidBluetoothPrinter.supported) {
       if (await AndroidBluetoothPrinter.hasSunmiPrinter()) {
         printers.add(const Printer(

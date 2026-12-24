@@ -35,7 +35,14 @@ class PrinterSettingsScreen extends ConsumerWidget {
     return Scaffold(
       body: SafeArea(
         child: state.loading
-            ? const Center(child: CircularProgressIndicator())
+            ? Center(
+                child: state.message == null
+                    ? const CircularProgressIndicator()
+                    : Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text(state.message!),
+                        TextButton(onPressed: controller.load, child: const Text('Retry')),
+                      ]),
+              )
             : LayoutBuilder(
                 builder: (context, constraints) => ListView(
                   padding: EdgeInsets.all(constraints.maxWidth < 600 ? 16 : 24),

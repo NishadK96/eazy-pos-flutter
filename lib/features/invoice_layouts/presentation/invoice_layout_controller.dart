@@ -1171,6 +1171,12 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         lastError = null;
         break;
       } catch (error) {
+        if (error is ApiException && error.statusCode == 403) {
+          throw const ApiException(
+            'ERP denied invoice PDF access (HTTP 403).',
+            statusCode: 403,
+          );
+        }
         lastError = error;
         if (attempt + 1 < attempts) {
           await Future<void>.delayed(Duration(milliseconds: 500 << attempt));
@@ -1245,7 +1251,11 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
               documentType: _documentType,
             ),
       );
-      await _cacheOfflineLayouts(catalog);
+      if (ref.mounted) {
+        unawaited(_cacheOfflineLayouts(catalog).catchError((Object _) {
+          // A storage failure must not hide the online layout list.
+        }));
+      }
       return catalog;
     } catch (_) {
       final cached = await ref
@@ -1256,9 +1266,16 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     }
   }
 
+  final _cacheVersions = <(String, String), int>{};
+
   Future<void> _cacheOfflineLayouts(ErpInvoiceLayoutCatalog catalog) async {
+    final key = (catalog.locationId, catalog.documentType);
+    final version = (_cacheVersions[key] ?? 0) + 1;
+    _cacheVersions[key] = version;
+    bool current() => ref.mounted && _cacheVersions[key] == version;
     final repository = ref.read(offlineInvoiceLayoutRepositoryProvider);
     await repository.saveCatalog(catalog);
+    if (!current()) return;
     final supported = catalog.layouts
         .where(
           (layout) =>
@@ -1379,6 +1396,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
               .whereType<
                 MapEntry<ErpInvoiceLayout, OfflineInvoiceLayoutBundle>
               >()) {
+        if (!current()) return;
         await repository.save(
           entry.value,
           layoutId: entry.key.id,
@@ -1391,7 +1409,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       // Refreshing offline caches is best effort and must never block normal
       // online layout or printing flows.
     }
-    if (catalog.documentType == 'pos') {
+    if (current() && catalog.documentType == 'pos') {
       ref.invalidate(offlineProvisionalLayoutsProvider(catalog.locationId));
     }
   }
