@@ -2,11 +2,35 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:eazy_pos/apis/api.dart';
 import 'package:eazy_pos/apis/catalog_download.dart';
+import 'package:eazy_pos/features/store/app_store.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  test('customer access denial leaves synced products available', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final store = container.read(appStoreProvider.notifier);
+    final api = Api(
+      client: MockClient((request) async {
+        if (request.url.queryParameters['type'] == 'customer') {
+          return http.Response('{}', 403);
+        }
+        return http.Response('{"data":[{"id":42,"name":"Tea"}]}', 200);
+      }),
+    );
+    store.replaceOnlineProducts(await api.products('token'));
+    await expectLater(
+      api.customers('token'),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
+    );
+    store.replaceOnlineCustomers(const []);
+    expect(container.read(appStoreProvider).products.single.name, 'Tea');
+    expect(container.read(appStoreProvider).customers, isEmpty);
+  });
+
   test('online search and SKU scanning work during a stalled sync', () async {
     final waiting = Completer<http.Response>();
     final started = Completer<void>();

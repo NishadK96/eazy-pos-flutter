@@ -200,6 +200,12 @@ class BackendController extends AsyncNotifier<void> {
       report('Syncing $kind  $count${total == null ? "" : " / $total"}');
     }, key: key);
     var busy = false;
+    bool online() =>
+        ref.read(offlinePosControllerProvider).asData?.value.offlineCheckout !=
+        true;
+    List<Map<String, dynamic>>? readyRows;
+    final products = <Product>[];
+    var published = false;
     Future<void> run() async {
       if (busy || !active()) return;
       busy = true;
@@ -209,11 +215,27 @@ class BackendController extends AsyncNotifier<void> {
         final api = ref.read(apiProvider);
         final token = await _token();
         download.check();
-        final productRows = await api.productCatalogRows(
-          token,
-          download: download,
-        );
-        download.check();
+        if (readyRows == null) {
+          final rows = await api.productCatalogRows(token, download: download);
+          download.check();
+          report('Preparing products…');
+          products.clear();
+          for (var i = 0; i < rows.length; i += 250) {
+            products.addAll(
+              api.decodeCatalogProducts(
+                rows.sublist(i, min(i + 250, rows.length)),
+              ),
+            );
+            await Future<void>.delayed(Duration.zero);
+            download.check();
+          }
+          readyRows = rows;
+        }
+        // A customer retry must not reset stock changed since product sync.
+        if (!published && online()) {
+          ref.read(appStoreProvider.notifier).replaceOnlineProducts(products);
+          published = true;
+        }
         step = 'customers';
         report('Syncing customers…');
         final customerRows = await api.customerCatalogRows(
@@ -221,18 +243,7 @@ class BackendController extends AsyncNotifier<void> {
           download: download,
         );
         download.check();
-        report('Preparing catalog…');
-        final products = <Product>[];
         final customers = <Customer>[];
-        for (var i = 0; i < productRows.length; i += 250) {
-          products.addAll(
-            api.decodeCatalogProducts(
-              productRows.sublist(i, min(i + 250, productRows.length)),
-            ),
-          );
-          await Future<void>.delayed(Duration.zero);
-          download.check();
-        }
         for (var i = 0; i < customerRows.length; i += 250) {
           customers.addAll(
             api.decodeCatalogCustomers(
@@ -242,19 +253,14 @@ class BackendController extends AsyncNotifier<void> {
           await Future<void>.delayed(Duration.zero);
           download.check();
         }
-        if (ref
-                .read(offlinePosControllerProvider)
-                .asData
-                ?.value
-                .offlineCheckout !=
-            true) {
-          ref
-              .read(appStoreProvider.notifier)
-              .replaceOnlineCatalog(products, customers);
+        if (online()) {
+          final store = ref.read(appStoreProvider.notifier);
+          if (!published) store.replaceOnlineProducts(products);
+          store.replaceOnlineCustomers(customers);
         }
         if (prefs != null && key != null) {
           await _persistCatalog(prefs, key, {
-            'products': productRows,
+            'products': readyRows!,
             'customers': customerRows,
           });
         }
@@ -272,6 +278,20 @@ class BackendController extends AsyncNotifier<void> {
         );
       } catch (error) {
         if (!active()) return;
+        if (step == 'customers' &&
+            error is ApiException &&
+            error.statusCode == 403) {
+          if (online()) {
+            ref
+                .read(appStoreProvider.notifier)
+                .replaceOnlineCustomers(const []);
+          }
+          report(
+            'Customer access denied (HTTP 403). Check ERP permissions.',
+            run,
+          );
+          return;
+        }
         final detail = error is CatalogPageTimeout
             ? ' on page ${error.page}'
             : error is ApiException && error.statusCode != null
