@@ -62,6 +62,9 @@ class AppState {
   final ProfitLoss? profitLoss;
   final List<CartLine> cart;
   final Customer? customer;
+  // A customer returned by online search may be selected before bulk sync.
+  bool get hasCheckoutCustomer =>
+      customers.isNotEmpty || customer?.hasValidBackendId == true;
   final Sale? lastSale;
   final List<HeldCart> heldCarts;
   final String activeHeldCartId;

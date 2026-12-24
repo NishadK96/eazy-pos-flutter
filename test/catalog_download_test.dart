@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:eazy_pos/apis/api.dart';
+import 'package:eazy_pos/shared/models/entities.dart';
 import 'package:eazy_pos/apis/catalog_download.dart';
 import 'package:eazy_pos/features/store/app_store.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,18 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  test('a selected ERP customer enables checkout without bulk sync', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final store = container.read(appStoreProvider.notifier);
+    store.replaceOnlineCustomers(const []);
+    expect(container.read(appStoreProvider).hasCheckoutCustomer, isFalse);
+    store.selectCustomer(const Customer(id: '', name: 'Missing ID'));
+    expect(container.read(appStoreProvider).hasCheckoutCustomer, isFalse);
+    store.selectCustomer(const Customer(id: '42', name: 'Selected customer'));
+    expect(container.read(appStoreProvider).hasCheckoutCustomer, isTrue);
+  });
+
   test('customer access denial leaves synced products available', () async {
     final container = ProviderContainer();
     addTearDown(container.dispose);

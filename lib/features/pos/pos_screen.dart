@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'retail_checkout_layout.dart';
 
 import 'package:flutter/material.dart' hide Text;
 import 'package:eazy_pos/shared/widgets/localized_text.dart';
@@ -398,9 +399,14 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     final canPay =
         state.cart.isNotEmpty &&
         state.locations.isNotEmpty &&
-        state.customers.isNotEmpty &&
+        state.hasCheckoutCustomer &&
         paymentOptions.isNotEmpty;
-    if (!canPay) return;
+    if (!canPay) {
+      if (state.cart.isNotEmpty && !state.hasCheckoutCustomer) {
+        showPosCustomerSelector(context, ref, state);
+      }
+      return;
+    }
     if (preferredCode != null &&
         !paymentOptions.any(
           (option) => option.code.toLowerCase() == preferredCode,
@@ -5468,152 +5474,164 @@ class _CurrentOrder extends ConsumerWidget {
     ),
   );
 
-  Widget _paymentTab(
+  Widget _paymentTab(BuildContext context, WidgetRef ref, AppState state) {
+    final keyboard = ref.watch(_posCartKeyboardProvider);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
+      child: RetailCheckoutLayout(
+        details: (compact) => Column(
+          children: [
+            if (keyboard.keypadTarget != null) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEAF6F2),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '${context.tr(keyboard.keypadTarget == _CartKeypadTarget.quantity ? 'Qty' : 'Unit Price')}: ${keyboard.quantityBuffer.isEmpty ? context.tr('Enter value on keypad') : keyboard.quantityBuffer}',
+                  style: const TextStyle(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+            if (!compact)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0F9F6),
+                  border: Border.all(color: const Color(0xFFB7DED2)),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Text(
+                      context.tr('Amount Due'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: AppColors.primary,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    RiyalAmount(
+                      state.cartTotal,
+                      style: const TextStyle(
+                        fontSize: 25,
+                        color: AppColors.primary,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 8),
+            _touchKeypad(context, ref, state, compact: compact),
+            const SizedBox(height: 9),
+            _panelTotal(
+              context,
+              '${context.tr('Subtotal')} (${formatQuantity(state.itemCount)} ${context.tr('items')})',
+              state.cartSubtotal,
+            ),
+            _panelTotal(context, 'Order Discount', -state.cartGrossDiscount),
+            _panelTotal(context, 'VAT', state.cartTax),
+            _panelTotal(context, 'Round Off', 0),
+          ],
+        ),
+        actions: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Divider(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEAF6F2),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      context.tr('Total Payable'),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ),
+                  RiyalAmount(
+                    state.cartTotal,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: state.cart.isNotEmpty && !state.hasCheckoutCustomer
+                  ? FilledButton.icon(
+                      onPressed: () => showPosCustomerSelector(context, ref, state),
+                      icon: const Icon(Icons.person_search_outlined),
+                      label: Text(context.tr('Select customer')),
+                    )
+                  : FilledButton(
+                onPressed: _canPay(ref, state)
+                    ? () => _payment(context, ref, state)
+                    : null,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      context.tr('Pay Now'),
+                      style: const TextStyle(fontWeight: FontWeight.w900),
+                    ),
+                    const SizedBox(width: 6),
+                    RiyalAmount(
+                      state.cartTotal,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _paymentKeyBadge('F9', onPrimary: true),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            _paymentShortcuts(context, ref, state),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _touchKeypad(
     BuildContext context,
     WidgetRef ref,
-    AppState state,
-  ) => Padding(
-    padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
-    child: Column(
-      children: [
-        if (ref.watch(_posCartKeyboardProvider).keypadTarget != null) ...[
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEAF6F2),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              '${context.tr(ref.watch(_posCartKeyboardProvider).keypadTarget == _CartKeypadTarget.quantity ? 'Qty' : 'Unit Price')}: ${ref.watch(_posCartKeyboardProvider).quantityBuffer.isEmpty ? context.tr('Enter value on keypad') : ref.watch(_posCartKeyboardProvider).quantityBuffer}',
-              style: const TextStyle(
-                color: AppColors.primary,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-        ],
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF0F9F6),
-            border: Border.all(color: const Color(0xFFB7DED2)),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Text(
-                context.tr('Amount Due'),
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 10,
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              RiyalAmount(
-                state.cartTotal,
-                style: const TextStyle(
-                  fontSize: 25,
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        _touchKeypad(context, ref, state),
-        const SizedBox(height: 9),
-        Expanded(
-          child: SingleChildScrollView(
-            child: Column(
-              children: [
-                _panelTotal(
-                  context,
-                  '${context.tr('Subtotal')} (${formatQuantity(state.itemCount)} ${context.tr('items')})',
-                  state.cartSubtotal,
-                ),
-                _panelTotal(
-                  context,
-                  'Order Discount',
-                  -state.cartGrossDiscount,
-                ),
-                _panelTotal(context, 'VAT', state.cartTax),
-                _panelTotal(context, 'Round Off', 0),
-              ],
-            ),
-          ),
-        ),
-        const Divider(height: 10),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          decoration: BoxDecoration(
-            color: const Color(0xFFEAF6F2),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  context.tr('Total Payable'),
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    color: AppColors.primary,
-                  ),
-                ),
-              ),
-              RiyalAmount(
-                state.cartTotal,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w900,
-                  color: AppColors.primary,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 6),
-        SizedBox(
-          width: double.infinity,
-          height: 46,
-          child: FilledButton(
-            onPressed: _canPay(ref, state)
-                ? () => _payment(context, ref, state)
-                : null,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  context.tr('Pay Now'),
-                  style: const TextStyle(fontWeight: FontWeight.w900),
-                ),
-                const SizedBox(width: 6),
-                RiyalAmount(
-                  state.cartTotal,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                _paymentKeyBadge('F9', onPrimary: true),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 6),
-        _paymentShortcuts(context, ref, state),
-      ],
-    ),
-  );
-
-  Widget _touchKeypad(BuildContext context, WidgetRef ref, AppState state) {
+    AppState state, {
+    required bool compact,
+  }) {
     final keys = [
       '7',
       '8',
@@ -5635,9 +5653,9 @@ class _CurrentOrder extends ConsumerWidget {
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 4,
-        mainAxisExtent: 45,
+        mainAxisExtent: compact ? 34 : 45,
         crossAxisSpacing: 6,
         mainAxisSpacing: 6,
       ),
@@ -7069,7 +7087,7 @@ class _CurrentOrder extends ConsumerWidget {
   bool _canPay(WidgetRef ref, AppState state) =>
       state.cart.isNotEmpty &&
       state.locations.isNotEmpty &&
-      state.customers.isNotEmpty &&
+      state.hasCheckoutCustomer &&
       _configuredPaymentOptions(ref, state).isNotEmpty;
 
   String _paymentShortcutLabel(String code) => switch (code.toLowerCase()) {
@@ -8886,6 +8904,7 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
   late final List<Customer> _customers;
   String _query = '';
   List<Customer> _remoteMatches = const [];
+  bool _customerSearchDenied = false;
   int _searchGeneration = 0;
 
   Future<void> _searchCustomers(String value) async {
@@ -8893,6 +8912,7 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
     setState(() {
       _query = value;
       _remoteMatches = const [];
+      _customerSearchDenied = false;
     });
     final search = widget.onSearch;
     final query = value.trim();
@@ -8904,8 +8924,11 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
       if (mounted && generation == _searchGeneration) {
         setState(() => _remoteMatches = matches);
       }
-    } catch (_) {
-      // Keep locally available matches.
+    } catch (error) {
+      if (mounted && generation == _searchGeneration &&
+          error is ApiException && error.statusCode == 403) {
+        setState(() => _customerSearchDenied = true);
+      }
     }
   }
 
@@ -9113,7 +9136,9 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
                             const SizedBox(height: 10),
                             Text(
                               context.tr(
-                                _customers.isEmpty
+                                _customerSearchDenied
+                                    ? 'Customer access denied (HTTP 403). Check ERP permissions.'
+                                    : _customers.isEmpty
                                     ? 'No customers are available'
                                     : 'No customers match this search',
                               ),

@@ -911,7 +911,7 @@ class BackendController extends AsyncNotifier<void> {
     if (customerAdvance != null) _requireAdvancePermissions();
     final state = ref.read(appStoreProvider);
     if (state.cart.isEmpty ||
-        state.customers.isEmpty ||
+        !state.hasCheckoutCustomer ||
         state.locations.isEmpty) {
       throw const ApiException('Sale data is incomplete. Refresh and retry.');
     }
