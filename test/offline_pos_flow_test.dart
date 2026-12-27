@@ -355,6 +355,38 @@ void main() {
     });
   }
 
+  test('renew expired access online without sending or changing queued IDs', () async {
+    final api = _OfflineApi();
+    final container = _container(api);
+    addTearDown(container.dispose);
+    final expired = OfflinePosContext(
+      id: 'expired', businessId: '7', userId: '3', locationId: '1',
+      cashRegisterId: '9', authorizedUntil: DateTime(2020),
+    );
+    final rows = [
+      for (var i = 1; i <= 4; i++)
+        OfflineSaleRecord(
+          localSaleId: 'sale-$i', clientTransactionId: 'order-$i',
+          provisionalInvoiceRef: 'ref-$i', createdAt: DateTime(2026),
+          payload: {'location_id': 1, 'client_transaction_id': 'order-$i'},
+        ),
+    ];
+    await OfflinePosStorage().save(OfflinePosState(context: expired, queue: rows));
+    await container.read(offlinePosControllerProvider.future);
+    final controller = container.read(offlinePosControllerProvider.notifier);
+    for (final pair in [('2', '12'), ('1', '13')]) {
+      await expectLater(controller.prepare(locationId: pair.$1,
+          cashRegisterId: pair.$2, renewFor: expired), throwsA(isA<ApiException>()));
+      expect((await OfflinePosStorage().load()).context?.id, 'expired');
+    }
+    await controller.prepare(locationId: '1', cashRegisterId: '12', renewFor: expired);
+    final restored = await OfflinePosStorage().load();
+    expect(restored.context?.id, 'context-1');
+    expect(restored.queue.map((r) => r.toJson()), rows.map((r) => r.toJson()));
+    expect(container.read(offlinePosControllerProvider).requireValue.offlineCheckout, false);
+    expect(api.sent, isEmpty);
+  });
+
   test('sync and ticket dismissal cannot cross account or location boundaries', () async {
     final api = _OfflineApi();
     final container = _container(api);

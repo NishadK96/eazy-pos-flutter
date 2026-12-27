@@ -9,6 +9,7 @@ class _SyncWorkspace extends ConsumerStatefulWidget {
 
 class _SyncWorkspaceState extends ConsumerState<_SyncWorkspace> {
   String? _working;
+  String? _orderMessage;
 
   Future<void> _run(
     String key,
@@ -16,7 +17,11 @@ class _SyncWorkspaceState extends ConsumerState<_SyncWorkspace> {
     String? success,
   ]) async {
     if (_working != null) return;
-    setState(() => _working = key);
+    final orderAction = key == 'send' || key == 'renew';
+    setState(() {
+      _working = key;
+      if (orderAction) _orderMessage = null;
+    });
     String? message = success;
     try {
       await task();
@@ -24,7 +29,10 @@ class _SyncWorkspaceState extends ConsumerState<_SyncWorkspace> {
       message = syncErrorMessage(e.toString());
     } finally {
       if (mounted) {
-        setState(() => _working = null);
+        setState(() {
+          _working = null;
+          if (orderAction) _orderMessage = message;
+        });
         if (message != null) {
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
@@ -221,11 +229,25 @@ class _SyncWorkspaceState extends ConsumerState<_SyncWorkspace> {
       final current = ref.read(offlinePosControllerProvider).asData?.value;
       if (current?.context?.id != data?.context?.id ||
           current?.awaitingSyncCount != waiting ||
-          current?.syncing == true)
+          current?.syncing == true) {
+        setState(() => _orderMessage = 'Saved orders changed. Review the count before sending again.');
         return;
-      await _run('send', () => controller.syncNow());
+      }
+      await _run('send', () async {
+        await controller.syncNow();
+        if (!mounted) return;
+        final after = ref.read(offlinePosControllerProvider).asData?.value;
+        if (after?.context?.id == data?.context?.id &&
+            after?.awaitingSyncCount == waiting) {
+          throw StateError('No orders were confirmed. Check ERP Sales and the saved order details below before retrying.');
+        }
+      });
     }
 
+    final savedContext = data?.context;
+    final sameLocation = register != null &&
+        register.locationId == savedContext?.locationId &&
+        register.status.toLowerCase() == 'open' && !localSession;
     final orderPanel = Container(
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
@@ -314,6 +336,38 @@ class _SyncWorkspaceState extends ConsumerState<_SyncWorkspace> {
                 ),
               ),
             ),
+          ],
+          if (_orderMessage != null) ...[
+            const SizedBox(height: 12),
+            SelectableText(_orderMessage!, style: const TextStyle(color: Colors.white)),
+          ],
+          if (waiting > 0 && savedContext != null &&
+              (!savedContext.active || _orderMessage != null || queueErrors.isNotEmpty)) ...[
+            const SizedBox(height: 12),
+            Text(
+              sameLocation
+                  ? 'If ERP rejects the offline context, renew access as the original cashier. This keeps your checkout mode and does not send orders.'
+                  : 'Sign in online as the original cashier and open a register at location ${savedContext.locationId} to renew access.',
+              style: const TextStyle(color: Colors.white),
+            ),
+            if (sameLocation)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  icon: _icon('renew', Icons.refresh),
+                  label: const Text('Renew saved order access'),
+                  onPressed: blocked ? null : () => _run(
+                    'renew',
+                    () => controller.prepare(
+                      locationId: register.locationId,
+                      cashRegisterId: register.id,
+                      renewFor: savedContext,
+                    ),
+                    'Access renewed. Check ERP Sales before sending the remaining orders.',
+                  ),
+                ),
+              ),
           ],
           for (final msg in queueErrors.take(3))
             Padding(

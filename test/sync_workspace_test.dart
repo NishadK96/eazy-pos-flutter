@@ -18,14 +18,28 @@ class _Auth extends AuthController {
 
 class _Register extends CashRegisterController {
   @override
-  Future<CashRegister?> build() async => null;
+  Future<CashRegister?> build() async => CashRegister(
+    id: '1', locationId: '1', status: 'open', createdAt: DateTime(2026),
+    transactions: const [],
+  );
 }
 
 class _Orders extends OfflinePosController {
   int sends = 0;
+  int renewals = 0;
+  @override
+  Future<void> prepare({
+    required String locationId,
+    required String cashRegisterId,
+    OfflinePosContext? renewFor,
+  }) async {
+    expect(renewFor?.id, 'mock');
+    renewals++;
+  }
   @override
   Future<void> syncNow({bool retryKitchenPrints = false}) async {
     sends++;
+    throw Exception('Offline context does not belong to this session');
   }
 
   @override
@@ -101,6 +115,19 @@ void main() {
         await tester.pumpAndSettle();
         expect(orders.sends, 0);
         expect(tester.takeException(), isNull);
+        if (!ar && width == 1280) {
+          await tester.tap(button);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Send orders'));
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(seconds: 6));
+          await tester.pumpAndSettle();
+          expect(find.textContaining('Offline context does not belong'), findsOneWidget);
+          await tester.tap(find.text('Renew saved order access'));
+          await tester.pumpAndSettle();
+          expect(orders.renewals, 1);
+          expect(orders.sends, 1);
+        }
       });
     }
   }

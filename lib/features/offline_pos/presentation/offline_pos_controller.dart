@@ -96,9 +96,23 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
   Future<void> prepare({
     required String locationId,
     required String cashRegisterId,
+    OfflinePosContext? renewFor,
   }) async {
+    void checkScope() {
+      if (renewFor == null) return;
+      _requireAccount(renewFor);
+      final current = state.asData?.value;
+      if (current?.context?.id != renewFor.id ||
+          current?.syncing != false ||
+          locationId != renewFor.locationId ||
+          cashRegisterId.isEmpty) {
+        throw const ApiException('Check the original location and register before renewing access.');
+      }
+    }
+    checkScope();
     final token = await _token();
     await ref.read(authControllerProvider.notifier).resolveActiveProfile();
+    checkScope();
     var response = await ref
         .read(apiProvider)
         .offlineBootstrap(
@@ -110,6 +124,12 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     final contextJson = _map(response['context'] ?? firstBootstrap['context']);
     final context = OfflinePosContext.fromJson(contextJson);
     _requireAccount(context);
+    if (renewFor != null &&
+        (context.businessId != renewFor.businessId ||
+         context.userId != renewFor.userId ||
+         context.cashRegisterId != cashRegisterId)) {
+      throw const ApiException('ERP returned a different business, cashier or register. Saved orders were not sent.');
+    }
     if (!context.active || context.locationId != locationId) {
       throw const ApiException(
         'ERP did not authorize offline sales for this device. '
@@ -161,6 +181,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
           0,
     );
     final queue = await _storage.queueFor(context);
+    checkScope();
     _requireAccount(context);
     final updated = OfflinePosState(
       context: context, catalog: catalog, queue: queue,
