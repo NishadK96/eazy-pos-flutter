@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'retail_checkout_layout.dart';
+import 'barcode_resume.dart';
 
 import 'package:flutter/material.dart' hide Text;
 import 'package:eazy_pos/shared/widgets/localized_text.dart';
@@ -1056,7 +1057,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       ),
       child: Row(
         children: [
-          _barcodeSearch(state),
+          _barcodeSearch(),
           _contextSearch(state),
           _contextAction(
             Icons.qr_code_scanner_rounded,
@@ -1681,25 +1682,49 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     ),
   );
 
-  Widget _barcodeSearch(AppState state) => Expanded(
-    flex: 16,
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(7, 5, 3, 5),
-      child: SizedBox(
-        height: 42,
-        child: TextField(
-          controller: _barcodeController,
-          focusNode: _barcodeFocus,
-          onSubmitted: (_) => _addFromBarcode(state),
-          decoration: InputDecoration(
-            hintText: context.tr('Barcode'),
-            prefixIcon: const Icon(Icons.barcode_reader, size: 19),
-            isDense: true,
-          ),
+  Widget _barcodeSearch() {
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
+    final field = TextField(
+      controller: _barcodeController,
+      focusNode: _barcodeFocus,
+      onEditingComplete: windows ? () {} : null,
+      onSubmitted: (_) {
+        if (windows) {
+          // A failed lookup can be retried or replaced by the next scan.
+          _barcodeController.selection = TextSelection(
+            baseOffset: 0,
+            extentOffset: _barcodeController.text.length,
+          );
+        }
+        _addFromBarcode(ref.read(appStoreProvider));
+      },
+      decoration: InputDecoration(
+        hintText: context.tr('Barcode'),
+        prefixIcon: const Icon(Icons.barcode_reader, size: 19),
+        isDense: true,
+      ),
+    );
+    return Expanded(
+      flex: 16,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(7, 5, 3, 5),
+        child: SizedBox(
+          height: 42,
+          child: windows
+              ? BarcodeResume(
+                  focus: _barcodeFocus,
+                  canResume: () {
+                    final keyboard = ref.read(_posCartKeyboardProvider);
+                    return !_quickActionOpen && !keyboard.paySelected &&
+                        keyboard.keypadTarget == null && !_searchFocus.hasFocus;
+                  },
+                  child: field,
+                )
+              : field,
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _contextSearch(AppState state) => Expanded(
     flex: 28,
@@ -2026,10 +2051,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       );
       return;
     }
-    await _addProduct(product);
-    if (!mounted) return;
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
+    if (windows && ModalRoute.of(context)?.isCurrent != true) return;
+    await _addProduct(product, focusSearch: !windows);
+    if (!mounted || _barcodeController.text.trim().toLowerCase() != barcode) return;
     _barcodeController.clear();
-    if (defaultTargetPlatform != TargetPlatform.android) {
+    if (!windows && defaultTargetPlatform != TargetPlatform.android) {
       _barcodeFocus.requestFocus();
     }
   }
@@ -3558,7 +3585,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     ),
   );
 
-  Future<void> _addProduct(Product product) async {
+  Future<void> _addProduct(Product product, {bool focusSearch = true}) async {
     final modifiers = await selectProductModifiers(context, product);
     if (modifiers == null || !mounted) return;
     final lineId = CartLine(product: product, modifiers: modifiers).lineId;
@@ -3582,7 +3609,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       _recent.insert(0, product.id);
       if (_recent.length > 12) _recent.removeLast();
     });
-    if (defaultTargetPlatform != TargetPlatform.android) {
+    if (focusSearch && defaultTargetPlatform != TargetPlatform.android) {
       _focusProductSearch();
     }
   }
