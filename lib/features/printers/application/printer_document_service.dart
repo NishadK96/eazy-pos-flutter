@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import '../../../core/theme/font_preferences.dart';
 import 'package:flutter/widgets.dart' show Matrix4;
 import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
@@ -1478,18 +1480,22 @@ class PrinterDocumentService {
 
   // A shared right-hand column keeps quantities and subordinate markers
   // aligned, even when the Arabic or bilingual description wraps.
+  static Future<pw.Font>? _ticketArabic;
+
   static pw.Widget _ticketLine(
     String label,
     String marker, {
+    required pw.Font? arabic,
     bool primary = false,
     bool note = false,
   }) {
     final style = pw.TextStyle(
-      fontSize: primary ? 12.5 : 10.5,
-      fontWeight: primary ? pw.FontWeight.bold : pw.FontWeight.normal,
+      fontSize: primary ? 14.5 : 11,
+      fontWeight: pw.FontWeight.normal,
     );
     final text = PdfFonts.bilingual(
       label,
+      arabicOverride: arabic,
       style: style,
       textAlign: pw.TextAlign.right,
       crossAxisAlignment: pw.CrossAxisAlignment.end,
@@ -1511,10 +1517,14 @@ class PrinterDocumentService {
                   : text,
             ),
           ),
-          pw.SizedBox(width: 5),
-          pw.SizedBox(
-            width: 28,
-            child: pw.Text(marker, textAlign: pw.TextAlign.right, style: style),
+          pw.SizedBox(width: 4),
+          pw.ConstrainedBox(
+            constraints: const pw.BoxConstraints(minWidth: 20, maxWidth: 70),
+            child: pw.Text(
+              marker,
+              textAlign: pw.TextAlign.right,
+              style: primary ? style.copyWith(fontWeight: pw.FontWeight.bold) : style,
+            ),
           ),
         ],
       ),
@@ -1553,6 +1563,11 @@ class PrinterDocumentService {
         _htmlClassText(job.htmlContent, 'kitchen-order__meta');
     final foodPreparation = job.template == 'food_preparation';
     final compact = job.template == 'thermal' && job.id == 'offline';
+    final ticketArabic = compact && FontPreferences.current.value.arabic == null
+        ? await (_ticketArabic ??= rootBundle
+              .load(FontPreferences.asset('NotoSansArabic', false))
+              .then(pw.Font.ttf))
+        : null;
     final details = metadata
         .split('\n')
         .map((s) => s.trim())
@@ -1601,7 +1616,7 @@ class PrinterDocumentService {
               child: pw.Text(
                 'KOT  $reference',
                 style: pw.TextStyle(
-                  fontSize: 16,
+                  fontSize: 17,
                   fontWeight: pw.FontWeight.bold,
                 ),
               ),
@@ -1686,18 +1701,20 @@ class PrinterDocumentService {
             if (compact) ...[
               _ticketLine(
                 item.productName,
-                '× ${_quantity(item.quantity)}',
+                'x ${_quantity(item.quantity)}',
+                arabic: ticketArabic,
                 primary: true,
               ),
               if (item.variation?.trim().isNotEmpty == true)
-                _ticketLine(item.variation!.trim(), ''),
+                _ticketLine(item.variation!.trim(), '', arabic: ticketArabic),
               for (final modifier in item.modifiers)
                 _ticketLine(
                   modifier.productName,
                   '+${_quantity(modifier.quantity)}',
+                  arabic: ticketArabic,
                 ),
               if (item.note?.trim().isNotEmpty == true)
-                _ticketLine(item.note!.trim(), '***', note: true),
+                _ticketLine(item.note!.trim(), '***', arabic: ticketArabic, note: true),
             ] else ...[
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,

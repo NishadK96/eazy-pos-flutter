@@ -194,6 +194,13 @@ class AndroidBluetoothPrinter {
     if (sunmi) onTiming?.call('sunmi service submission returned');
     onTiming?.call(printed == true ? '$transport accepted' : '$transport failed');
     return printed == true;
+    } on PlatformException catch (error) {
+      if (sunmi && error.code.startsWith('SUNMI_STATE_')) {
+        onTiming?.call('SUNMI failed ${error.code}');
+        throw StateError(error.message ?? 'Check the SUNMI printer.');
+      }
+      onTiming?.call('$transport failed');
+      rethrow;
     } catch (_) {
       onTiming?.call('$transport failed');
       rethrow;

@@ -245,6 +245,7 @@ void main() {
         attempts: 0,
         items: [
           KitchenJobItem(productName: 'المساء', quantity: 1, note: 'hsa'),
+          KitchenJobItem(productName: 'بيض مسلوق حبات', quantity: 1),
           KitchenJobItem(productName: 'برجر زنجر', quantity: 1, modifiers: [
             KitchenJobItem(productName: 'بدون مايونيز', quantity: 1),
           ]),
@@ -257,6 +258,7 @@ void main() {
       offlineMetadata: '2026-12-20 17:59\nTakeaway · Pax 1',
     );
     expect(bytes.take(4), [0x25, 0x50, 0x44, 0x46]);
+    expect(String.fromCharCodes(bytes).contains('NotoSansArabic-Regular'), isTrue);
   });
 
   test('offline KOT renders multiple Arabic and wrapped modifiers', () async {

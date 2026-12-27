@@ -251,7 +251,15 @@ class MainActivity : FlutterActivity() {
             Thread {
                 try {
                     synchronized(sunmiJobLock) {
-                        service.sendRAWData(bytes, null)
+                        submitWhenReady(status = {
+                            try {
+                                service.updatePrinterState()
+                            } catch (_: AbstractMethodError) {
+                                0
+                            } catch (_: UnsupportedOperationException) {
+                                0
+                            }
+                        }) { service.sendRAWData(bytes, null) }
                         // Model strings vary by firmware. Submit one cut after
                         // the feed, before another job can enter this lock.
                         try {
@@ -263,7 +271,8 @@ class MainActivity : FlutterActivity() {
                     }
                     runOnUiThread { result.success(true) }
                 } catch (error: Exception) {
-                    runOnUiThread { result.error("SUNMI_PRINT", error.message, null) }
+                    val code = if (error is SunmiNotReady) "SUNMI_STATE_${error.status}" else "SUNMI_PRINT"
+                    runOnUiThread { result.error(code, error.message, null) }
                 }
             }.start()
             return

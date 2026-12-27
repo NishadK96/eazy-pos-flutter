@@ -71,15 +71,16 @@ abstract final class PdfFonts {
 
   static pw.Text text(
     String value, {
+    pw.Font? arabicOverride,
     pw.TextStyle? style,
     pw.TextAlign? textAlign,
     int? maxLines,
   }) {
     value = _safePdfText(value);
     final arabic = containsArabic(value);
-    final arabicFont = style?.fontWeight == pw.FontWeight.bold
+    final arabicFont = arabicOverride ?? (style?.fontWeight == pw.FontWeight.bold
         ? _arabicBold
-        : _arabicRegular;
+        : _arabicRegular);
     final latinFont = style?.fontWeight == pw.FontWeight.bold
         ? _latinBold
         : _latinRegular;
@@ -121,6 +122,7 @@ abstract final class PdfFonts {
 
   static pw.Widget bilingual(
     String label, {
+    pw.Font? arabicOverride,
     pw.TextStyle? style,
     pw.TextAlign? textAlign,
     pw.CrossAxisAlignment crossAxisAlignment = pw.CrossAxisAlignment.start,
@@ -128,13 +130,13 @@ abstract final class PdfFonts {
     final parts = label.split(RegExp(r'\s+(?:/|\||·)\s+'));
     if (parts.length != 2 ||
         containsArabic(parts.first) == containsArabic(parts.last)) {
-      return text(label, style: style, textAlign: textAlign);
+      return text(label, style: style, textAlign: textAlign, arabicOverride: arabicOverride);
     }
     return pw.Column(
       crossAxisAlignment: crossAxisAlignment,
       children: [
-        text(parts.first, style: style, textAlign: textAlign),
-        text(parts.last, style: style, textAlign: textAlign),
+        for (final part in parts)
+          text(part, style: style, textAlign: textAlign, arabicOverride: arabicOverride),
       ],
     );
   }
