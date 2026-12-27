@@ -15,6 +15,22 @@ final authControllerProvider = AsyncNotifierProvider<AuthController, String?>(
   AuthController.new,
 );
 
+// A successful token renewal can happen inside a status request. Watching the
+// raw token there would restart the same request while it is still running.
+final posSessionIdentityProvider = Provider((ref) {
+  final auth = ref.watch(authControllerProvider);
+  final controller = ref.read(authControllerProvider.notifier);
+  final token = auth.asData?.value;
+  return (
+    revision: controller.sessionRevision,
+    business: controller.activeProfile?.businessId,
+    user: controller.activeProfile?.id,
+    ready: auth.hasValue,
+    signedIn: token != null && token.isNotEmpty,
+    offline: token == 'offline-local-session',
+  );
+});
+
 class AuthController extends AsyncNotifier<String?> {
   final DeviceSessionStorage _sessions = DeviceSessionStorage();
   final OfflineCredentialStorage _offlineCredentials =

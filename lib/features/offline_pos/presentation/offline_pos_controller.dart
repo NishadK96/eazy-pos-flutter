@@ -19,6 +19,10 @@ final offlinePosControllerProvider =
       OfflinePosController.new,
     );
 
+class _RegisterRequired extends ApiException {
+  const _RegisterRequired(super.message);
+}
+
 class OfflinePosController extends AsyncNotifier<OfflinePosState> {
   final _storage = OfflinePosStorage();
 
@@ -633,7 +637,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
             serverId: transactionId,
             clearMessage: true,
           );
-          await _storage.saveQueue(queue, context: context);
+          await _storage.saveQueue([queue[index]], context: context);
           if (!active()) return;
           state = AsyncData(current.copyWith(queue: [...queue], syncing: true));
           ref
@@ -670,7 +674,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
               status: 'synchronized',
               clearMessage: true,
             );
-            await _storage.saveQueue(queue, context: context);
+            await _storage.saveQueue([queue[index]], context: context);
           }
         } catch (error) {
           queue[index] = queue[index].copyWith(
@@ -681,12 +685,16 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
           );
           final interim = current.copyWith(queue: queue, syncing: true);
           if (active()) state = AsyncData(interim);
-          await _storage.saveQueue(interim.queue, context: context);
+          await _storage.saveQueue([queue[index]], context: context);
+          if (error is _RegisterRequired || error is SaleConfirmationMissing) {
+            // Leave the remaining orders untouched until the cashier checks ERP.
+            break;
+          }
         }
       }
       final updated = current.copyWith(queue: queue, syncing: false);
       if (active()) state = AsyncData(updated);
-      await _storage.saveQueue(updated.queue, context: context);
+      // Each retail batch and kitchen outcome was persisted above.
     } catch (_) {
       if (active()) state = AsyncData(current.copyWith(queue: queue, syncing: false));
       rethrow;
@@ -786,7 +794,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
           register?.locationId != locationId ||
           registerId == null ||
           registerId <= 0) {
-        throw ApiException(
+        throw _RegisterRequired(
           locationId == null || locationId.isEmpty
               ? error.message
               : 'Open an ERP cash register for the queued sale’s original location (ID $locationId), then retry sync.',

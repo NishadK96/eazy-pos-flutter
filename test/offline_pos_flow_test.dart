@@ -10,6 +10,7 @@ import 'package:eazy_pos/features/offline_pos/domain/offline_pos_entities.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:eazy_pos/apis/api.dart';
+import 'package:eazy_pos/features/cash_register/domain/cash_register_entities.dart';
 import 'package:eazy_pos/core/network/api_provider.dart';
 import 'package:eazy_pos/features/auth/auth_controller.dart';
 import 'package:eazy_pos/features/offline_pos/presentation/offline_pos_controller.dart';
@@ -43,6 +44,9 @@ class _OfflineApi extends Api {
   _OfflineApi();
 
   int syncCalls = 0;
+  ApiException? kitchenFailure;
+  @override
+  Future<CashRegister?> currentCashRegister(String token) async => null;
   final kitchenSales = <Map<String,dynamic>>[];
   @override
   Future<Map<String,dynamic>> createSalePayload({
@@ -51,6 +55,7 @@ class _OfflineApi extends Api {
     bool requestKitchenReceipt = false,
   }) async {
     kitchenSales.add(sell);
+    if (kitchenFailure != null) throw kitchenFailure!;
     return {'transaction_id': 555};
   }
   Future<void> Function()? duringSync;
@@ -308,6 +313,47 @@ void main() {
     expect(saved.status, 'synchronized');
     expect(api.sent.single.containsKey('owner_user_id'), isFalse);
   });
+
+  for (final failure in [
+    const SaleConfirmationMissing('No response'),
+    const ApiException('No open cash register is available for this sale.'),
+  ]) {
+    test('pause kitchen sync on $failure and retry with original IDs', () async {
+      final api = _OfflineApi()..kitchenFailure = failure;
+      final container = _container(api);
+      addTearDown(container.dispose);
+      await container.read(offlinePosControllerProvider.future);
+      final controller = container.read(offlinePosControllerProvider.notifier);
+      final prefs = await SharedPreferences.getInstance();
+      const key = 'offline_pos_queue_v1';
+      final rows = [
+        for (final id in ['first', 'second'])
+          OfflineSaleRecord(
+            localSaleId: id,
+            clientTransactionId: id,
+            provisionalInvoiceRef: id,
+            createdAt: DateTime(2026),
+            payload: {
+              '_kind': 'kitchen',
+              '_skip_kitchen_print': true,
+              'sell': {'location_id': 1, 'client_transaction_id': id},
+            },
+          ).toJson(),
+      ];
+      await prefs.setString(key, jsonEncode(rows));
+      await controller.prepare(locationId: '1', cashRegisterId: '12');
+      await controller.syncNow();
+      expect(api.kitchenSales, hasLength(1));
+      final saved = jsonDecode(prefs.getString(key)!) as List;
+      expect(saved.first['status'], 'temp_retry');
+      expect(saved.last, rows.last);
+      api.kitchenFailure = null;
+      await controller.syncNow();
+      expect(api.kitchenSales.map((s) => s['client_transaction_id']),
+          ['first', 'first', 'second']);
+      expect(container.read(offlinePosControllerProvider).requireValue.awaitingSyncCount, 0);
+    });
+  }
 
   test('sync and ticket dismissal cannot cross account or location boundaries', () async {
     final api = _OfflineApi();

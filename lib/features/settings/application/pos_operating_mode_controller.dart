@@ -82,7 +82,8 @@ class PosRoleAccess {
 }
 
 final posRoleAccessProvider = FutureProvider<PosRoleAccess>((ref) async {
-  final token = await ref.watch(authControllerProvider.future);
+  ref.watch(posSessionIdentityProvider);
+  final token = await ref.read(authControllerProvider.future);
   if (token == null || token.isEmpty) {
     throw const ApiException('Sign in to access POS.');
   }

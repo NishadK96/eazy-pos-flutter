@@ -3700,7 +3700,7 @@ class Api {
     } on TimeoutException catch (error, stackTrace) {
       _client.resetTransport();
       Error.throwWithStackTrace(
-        const ApiException(
+        const SaleConfirmationMissing(
           'The sale server did not respond within 30 seconds. Check Sales before retrying; the same transaction ID will be reused to prevent a duplicate sale.',
         ),
         stackTrace,
@@ -3709,7 +3709,7 @@ class Api {
       if (!_isTransientAuthFailure(error)) rethrow;
       _client.resetTransport();
       Error.throwWithStackTrace(
-        const ApiException(
+        const SaleConfirmationMissing(
           'The sale server could not be reached. No confirmation was received; check Sales and retry.',
         ),
         stackTrace,
@@ -5269,6 +5269,10 @@ class Api {
   String? _message(Map<String, dynamic> json) =>
       (json['message'] ?? json['error_description'] ?? json['error'])
           ?.toString();
+}
+
+class SaleConfirmationMissing extends ApiException {
+  const SaleConfirmationMissing(super.message);
 }
 
 class ApiException implements Exception {

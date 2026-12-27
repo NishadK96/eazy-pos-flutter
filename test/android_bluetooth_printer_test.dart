@@ -1,8 +1,25 @@
+import 'dart:async';
 import 'package:eazy_pos/features/printers/application/android_bluetooth_printer.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  test('late SUNMI completion cannot trigger a second submission', () async {
+    final guard = SunmiSubmissionGuard();
+    final pending = Completer<bool?>();
+    var calls = 0;
+    Future<bool?> send() {
+      calls++;
+      return pending.future;
+    }
+    await expectLater(guard.send(send, limit: Duration.zero), throwsStateError);
+    expect(() => guard.send(send), throwsStateError);
+    pending.complete(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, 1);
+    expect(await guard.send(() async => true), isTrue);
+  });
+
   test('packs black dots into ESC/POS raster bytes', () {
     final image = img.Image(width: 8, height: 1);
     img.fill(image, color: img.ColorRgb8(255, 255, 255));

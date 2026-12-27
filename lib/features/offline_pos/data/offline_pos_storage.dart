@@ -111,6 +111,27 @@ class OfflinePosStorage {
     final prefs = await SharedPreferences.getInstance();
     final previous = await _readQueue();
     final raw = previous ?? prefs.getString(_queueKey);
+    final input = (raw: raw, queue: queue, context: context);
+    final payload = (raw?.length ?? 0) >= 65536
+        ? await compute(_mergeRows, input)
+        : _mergeRows(input);
+    if (_android != null) {
+      if (payload == previous) return;
+      final saved = await _android.invokeMethod<bool>('write', {
+        'previous': previous, 'payload': payload,
+      });
+      if (saved != true) throw StateError('Offline queue write was not confirmed.');
+      return;
+    }
+    if (await writeWindowsSaleQueue(payload)) return;
+    final saved = await prefs.setString(_queueKey, payload);
+    if (!saved) throw StateError('Unable to save the offline sale queue.');
+  }
+
+  static String _mergeRows(
+    ({String? raw, List<OfflineSaleRecord> queue, OfflinePosContext context}) input,
+  ) {
+    final (:raw, :queue, :context) = input;
     final rows = raw == null ? <dynamic>[] : jsonDecode(raw) as List;
     final updates = <(String, String), OfflineSaleRecord>{};
     for (final record in queue) {
@@ -132,20 +153,7 @@ class OfflinePosStorage {
       rows[i] = merged;
     }
     rows.addAll(updates.values.map((record) => record.toJson()));
-    final payload = jsonEncode(rows);
-    if (_android != null) {
-      if (payload == previous) return;
-      final saved = await _android.invokeMethod<bool>('write', {
-        'previous': previous, 'payload': payload,
-      });
-      if (saved != true) throw StateError('Offline queue write was not confirmed.');
-      return;
-    }
-    if (await writeWindowsSaleQueue(payload)) return;
-    final saved = await (await SharedPreferences.getInstance()).setString(
-      _queueKey, payload,
-    );
-    if (!saved) throw StateError('Unable to save the offline sale queue.');
+    return jsonEncode(rows);
   }
 
   Future<void> save(OfflinePosState state, {bool persistQueue = true}) async {

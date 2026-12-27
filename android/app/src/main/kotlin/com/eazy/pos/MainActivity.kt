@@ -321,7 +321,7 @@ class MainActivity : FlutterActivity() {
         }.start()
     }
 
-    private fun printUsb(call: MethodCall, result: MethodChannel.Result) {
+    private fun printUsb(call: MethodCall, result: MethodChannel.Result, attempt: Int = 0) {
         val address = call.argument<String>("address")
         val bytes = call.argument<ByteArray>("bytes")
         if (address.isNullOrBlank() || bytes == null || bytes.isEmpty()) {
@@ -338,11 +338,24 @@ class MainActivity : FlutterActivity() {
         // Routes created by older releases contain Android's temporary
         // deviceId. It changes after reconnect/reboot. If there is only one
         // actual USB printer attached, safely recover that stale route.
-        val device = exactDevice ?: printers.singleOrNull()
-        if (device == null || printerEndpoint(device) == null) {
+        val device = exactDevice ?: if (legacyDeviceId != null) printers.singleOrNull() else null
+        if (device == null) {
+            // Android may briefly lose the USB device during re-enumeration.
+            // Only repeat discovery, never permission requests or a transfer.
+            if (attempt < 2 && legacyDeviceId == null) {
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (isFinishing || isDestroyed) {
+                        result.error("USB_CANCELLED", "Printer discovery cancelled.", null)
+                    } else {
+                        printUsb(call, result, attempt + 1)
+                    }
+                }, if (attempt == 0) 350L else 750L)
+                return
+            }
             result.error(
                 "USB_PRINTER_NOT_FOUND",
-                "The USB printer was disconnected. Reconnect it, scan again, and retry.",
+                if (printers.isEmpty()) "No USB printer detected. Check power, cable and USB host adapter, then scan again."
+                else "The selected USB printer was not found. Scan again and check the printer pairing.",
                 null,
             )
             return

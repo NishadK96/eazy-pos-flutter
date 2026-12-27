@@ -8,10 +8,34 @@ import 'package:printing/printing.dart';
 
 import '../../invoice_layouts/application/receipt_logo_raster.dart';
 
+/// A timed-out native submission can still print. Do not build up a backlog
+/// behind a stalled service or automatically submit the same job again.
+class SunmiSubmissionGuard {
+  final _uncertain = <Object>{};
+
+  Future<bool?> send(
+    Future<bool?> Function() submit, {
+    Duration limit = const Duration(seconds: 15),
+  }) {
+    if (_uncertain.isNotEmpty) {
+      throw StateError('SUNMI is still processing a previous job. Check the printer.');
+    }
+    final job = Object();
+    return submit().whenComplete(() => _uncertain.remove(job)).timeout(
+      limit,
+      onTimeout: () {
+        _uncertain.add(job);
+        throw StateError('SUNMI did not confirm printing. Check the paper before reprinting.');
+      },
+    );
+  }
+}
+
 /// Classic Bluetooth SPP printing for paired ESC/POS receipt printers.
 /// The Android side owns the socket; this side renders the existing PDF receipt
 /// so online and offline invoices use the same layout and RTL fonts.
 class AndroidBluetoothPrinter {
+  static final _sunmiGuard = SunmiSubmissionGuard();
   static const urlPrefix = 'bluetooth://';
   static const usbUrlPrefix = 'usb://';
   static const sunmiUrl = 'sunmi://built-in';
@@ -82,7 +106,7 @@ class AndroidBluetoothPrinter {
                 ? 'USB printer'
                 : 'Bluetooth printer',
             model: device['transport']?.toString() == 'usb'
-                ? 'Connected USB (ESC/POS)'
+                ? 'USB (ESC/POS) · Detected at last scan'
                 : 'Paired Bluetooth (ESC/POS)',
           ),
     ];
@@ -161,11 +185,12 @@ class AndroidBluetoothPrinter {
     final transport = sunmi ? 'SUNMI' : usb ? 'USB' : 'Bluetooth';
     onTiming?.call('$transport submission');
     try {
-    final printed = await _channel.invokeMethod<bool>('printBytes', {
+    Future<bool?> submit() => _channel.invokeMethod<bool>('printBytes', {
       'transport': sunmi ? 'sunmi' : (usb ? 'usb' : 'bluetooth'),
       'address': address,
       'bytes': output.takeBytes(),
     });
+    final printed = sunmi ? await _sunmiGuard.send(submit) : await submit();
     if (sunmi) onTiming?.call('sunmi service submission returned');
     onTiming?.call(printed == true ? '$transport accepted' : '$transport failed');
     return printed == true;

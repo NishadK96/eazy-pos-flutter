@@ -117,6 +117,23 @@ void main() {
     );
     expect(disk, '[]');
     disk = previous;
+    fail = false;
+    final backlog = [
+      for (var i = 0; i < 418; i++)
+        {
+          ...rows.first as Map,
+          'local_sale_id': 'pending-$i',
+          'client_transaction_id': 'client-$i',
+          'unknown': 'preserve-$i',
+        },
+    ];
+    disk = jsonEncode(backlog);
+    expect(disk!.length, greaterThan(65536));
+    await android.saveQueue(state.queue, context: state.context!);
+    final after = jsonDecode(disk!) as List;
+    expect(after.take(418), backlog);
+    expect(after.last['client_transaction_id'], state.queue.single.clientTransactionId);
+    disk = previous;
     await prefs.setString('offline_pos_queue_v1', old);
     final restored = await OfflinePosStorage().load();
 

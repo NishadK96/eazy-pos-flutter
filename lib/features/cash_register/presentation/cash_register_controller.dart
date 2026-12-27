@@ -14,11 +14,11 @@ final cashRegisterControllerProvider =
 class CashRegisterController extends AsyncNotifier<CashRegister?> {
   @override
   Future<CashRegister?> build() async {
-    final token = await ref.watch(authControllerProvider.future);
+    final access = await ref.watch(posRoleAccessProvider.future);
+    final token = await ref.read(authControllerProvider.future);
     if (token == null || token.isEmpty) {
       throw StateError('Your session has expired.');
     }
-    final access = await ref.watch(posRoleAccessProvider.future);
     return _currentForAccess(token, access);
   }
 
