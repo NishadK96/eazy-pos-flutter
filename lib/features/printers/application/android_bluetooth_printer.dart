@@ -83,6 +83,12 @@ class AndroidBluetoothPrinter {
   static Future<bool> hasSunmiPrinter() async =>
       supported && await _channel.invokeMethod<bool>('hasSunmiPrinter') == true;
 
+  static Future<bool> usbConnected(String url) async =>
+      supported && url.startsWith(usbUrlPrefix) &&
+      await _channel.invokeMethod<bool>('usbPrinterConnected', {
+        'address': url.substring(usbUrlPrefix.length),
+      }) == true;
+
   static Future<bool> openSunmiDrawer() async =>
       supported && await _channel.invokeMethod<bool>('openSunmiDrawer') == true;
 

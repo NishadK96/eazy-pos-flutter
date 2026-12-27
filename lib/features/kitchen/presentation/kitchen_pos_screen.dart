@@ -31,6 +31,8 @@ import '../../pos/last_cash_sale.dart';
 import '../../pos/rear_customer_display.dart';
 import '../application/anas_offline_kot.dart';
 import '../../printers/application/printer_document_service.dart';
+import '../../printers/application/android_bluetooth_printer.dart';
+import 'usb_ticket_recovery.dart';
 import '../../offline_pos/presentation/offline_pos_controller.dart';
 import '../../printers/application/printer_controller.dart';
 import '../../settings/application/order_type_settings_controller.dart';
@@ -683,12 +685,23 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           break;
         } catch (error) {
           onSaveTiming?.call('KOT failed');
-          writeCheckoutTiming('${DateTime.now().toUtc()} | ${PrintDiagnostics.tag(sale.localId)} | 0ms KOT failed');
+          final code = error is PlatformException ? error.code : 'unknown';
+          writeCheckoutTiming('${DateTime.now().toUtc()} | ${PrintDiagnostics.tag(sale.localId)} | KOT failed $code');
           if (!mounted) break;
+          final usb = AndroidBluetoothPrinter.supported &&
+              printer.url.startsWith(AndroidBluetoothPrinter.usbUrlPrefix);
           final retry = await showDialog<bool>(
             context: context,
             barrierDismissible: false,
-            builder: (dialog) => AlertDialog(
+            builder: (dialog) => usb ? UsbTicketRecovery(
+              printer: printer.name,
+              check: () => AndroidBluetoothPrinter.usbConnected(printer.url),
+              uncertain: !const {'USB_PRINTER_NOT_FOUND', 'USB_PERMISSION',
+                'USB_OPEN_FAILED', 'USB_PRINT_BUSY'}.contains(code),
+              message: code == 'USB_PRINTER_NOT_FOUND' ? '' :
+                  (error is PlatformException ? error.message : null) ??
+                      'Printing could not be confirmed.',
+            ) : AlertDialog(
               title: const Text('Order saved offline'),
               content: Text('Kitchen printing could not be confirmed. Check ${printer.name} before retrying. Sync will not print this ticket.\n$error'),
               actions: [

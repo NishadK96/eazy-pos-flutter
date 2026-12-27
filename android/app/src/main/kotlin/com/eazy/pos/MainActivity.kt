@@ -149,6 +149,10 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "listPairedPrinters" -> listPairedPrinters(result)
+                    "usbPrinterConnected" -> {
+                        val address = call.argument<String>("address").orEmpty()
+                        result.success(findUsbPrinter(address, usbPrinterDevices()) != null)
+                    }
                     "hasSunmiPrinter" -> result.success(sunmiPrinter != null)
                     "openSunmiDrawer" -> openSunmiDrawer(result)
                     "printBytes" -> printBytes(call, result)
@@ -330,6 +334,14 @@ class MainActivity : FlutterActivity() {
         }.start()
     }
 
+    private fun findUsbPrinter(address: String, printers: List<UsbDevice>): UsbDevice? {
+        val legacyId = address.toIntOrNull()
+        // Only legacy routes used temporary Android device IDs.
+        if (legacyId != null) return printers.firstOrNull { it.deviceId == legacyId }
+            ?: printers.singleOrNull()
+        return printers.firstOrNull { usbPrinterAddress(it) == address }
+    }
+
     private fun printUsb(call: MethodCall, result: MethodChannel.Result, attempt: Int = 0) {
         val address = call.argument<String>("address")
         val bytes = call.argument<ByteArray>("bytes")
@@ -338,27 +350,19 @@ class MainActivity : FlutterActivity() {
             return
         }
         val manager = getSystemService(Context.USB_SERVICE) as UsbManager
-        val legacyDeviceId = address.toIntOrNull()
-        val printers = manager.deviceList.values.filter { printerEndpoint(it) != null }
-        val exactDevice = printers.firstOrNull {
-            if (legacyDeviceId != null) it.deviceId == legacyDeviceId
-            else usbPrinterAddress(it) == address
-        }
-        // Routes created by older releases contain Android's temporary
-        // deviceId. It changes after reconnect/reboot. If there is only one
-        // actual USB printer attached, safely recover that stale route.
-        val device = exactDevice ?: if (legacyDeviceId != null) printers.singleOrNull() else null
+        val printers = usbPrinterDevices()
+        val device = findUsbPrinter(address, printers)
         if (device == null) {
             // Android may briefly lose the USB device during re-enumeration.
             // Only repeat discovery, never permission requests or a transfer.
-            if (attempt < 2 && legacyDeviceId == null) {
+            if (attempt < 10) {
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                     if (isFinishing || isDestroyed) {
                         result.error("USB_CANCELLED", "Printer discovery cancelled.", null)
                     } else {
                         printUsb(call, result, attempt + 1)
                     }
-                }, if (attempt == 0) 350L else 750L)
+                }, 500L)
                 return
             }
             result.error(

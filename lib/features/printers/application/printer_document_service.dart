@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show PlatformException, rootBundle;
 import '../../../core/theme/font_preferences.dart';
 import 'package:flutter/widgets.dart' show Matrix4;
 import 'package:image/image.dart' as img;
@@ -117,12 +117,17 @@ class PrinterDocumentService {
                   );
             return (printer: destination, error: printed ? null : 'rejected');
           } catch (error) {
-            return (printer: destination, error: error.toString());
+            return (printer: destination, error: error);
           }
         }),
       );
       final failures = results.where((result) => result.error != null).toList();
       if (failures.isEmpty) return true;
+      if (results.length == 1 &&
+          failures.single.printer.url.startsWith(AndroidBluetoothPrinter.usbUrlPrefix) &&
+          failures.single.error is PlatformException) {
+        throw failures.single.error!;
+      }
       final successes = results
           .where((result) => result.error == null)
           .toList();
