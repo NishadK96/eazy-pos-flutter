@@ -10,6 +10,17 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  test('completed product pages are fetched fresh on retry', () async {
+    final download = CatalogDownload(() => true, (_, _, _) {});
+    final oldPage = <String, dynamic>{'data': [1]};
+    await download.accept('products', 1, 100, oldPage, 1, 1);
+    await download.accept('customers', 1, 100, oldPage, 1, 1);
+
+    await download.completeResource('products');
+
+    expect(await download.read('products', 1, 100), isNull);
+    expect(await download.read('customers', 1, 100), oldPage);
+  });
   test('a selected ERP customer enables checkout without bulk sync', () {
     final container = ProviderContainer();
     addTearDown(container.dispose);

@@ -43,4 +43,16 @@ class PageStore {
       // Staged pages also expire on read.
     }
   }
+
+  Future<void> clearResource(String resource) async {
+    try {
+      await for (final entry in _folder.list(followLinks: false)) {
+        if (entry is File && entry.uri.pathSegments.last.startsWith('$resource-')) {
+          await entry.delete();
+        }
+      }
+    } on FileSystemException {
+      // Staged pages also expire on read.
+    }
+  }
 }

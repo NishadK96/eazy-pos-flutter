@@ -72,4 +72,11 @@ class CatalogDownload {
     _live.clear();
     await _disk?.clear();
   }
+
+  Future<void> completeResource(String resource) async {
+    _pages.removeWhere((name, _) => name.startsWith('$resource-'));
+    _previous.remove(resource);
+    _live.add(resource);
+    await _disk?.clearResource(resource);
+  }
 }

@@ -155,7 +155,13 @@ class BackendController extends AsyncNotifier<void> {
           (cachedAt == null ||
               DateTime.now().difference(cachedAt) >=
                   const Duration(minutes: 5))) {
-        _startWindowsCatalog(generation, prefs, cacheKey);
+        _startWindowsCatalog(
+          generation,
+          prefs,
+          cacheKey,
+          hasCachedProducts: cachedProducts?.isNotEmpty == true &&
+              snapshot.products.isNotEmpty,
+        );
         if (cachedProducts == null) return;
       } else if (prefs != null && cacheKey != null) {
         if (rows.length == 2) {
@@ -189,8 +195,9 @@ class BackendController extends AsyncNotifier<void> {
   void _startWindowsCatalog(
     int generation,
     SharedPreferences? prefs,
-    String? key,
-  ) {
+    String? key, {
+    required bool hasCachedProducts,
+  }) {
     bool active() => ref.mounted && generation == _insightsGeneration;
     void report(String message, [void Function()? retry]) {
       if (active()) catalogStatus.value = (message: message, retry: retry);
@@ -230,8 +237,9 @@ class BackendController extends AsyncNotifier<void> {
             download.check();
           }
           readyRows = rows;
+          await download.completeResource('products');
+          download.check();
         }
-        // A customer retry must not reset stock changed since product sync.
         if (!published && online()) {
           ref.read(appStoreProvider.notifier).replaceOnlineProducts(products);
           published = true;
@@ -278,6 +286,11 @@ class BackendController extends AsyncNotifier<void> {
         );
       } catch (error) {
         if (!active()) return;
+        if (step == 'customers') {
+          // A manual retry should see products added since this download.
+          readyRows = null;
+          published = false;
+        }
         if (step == 'customers' &&
             error is ApiException &&
             error.statusCode == 403) {
@@ -297,7 +310,14 @@ class BackendController extends AsyncNotifier<void> {
             : error is ApiException && error.statusCode != null
             ? ' (HTTP ${error.statusCode})'
             : '';
-        report('Could not sync $step$detail', run);
+        if (step == 'products' && hasCachedProducts) {
+          report(
+            'Saved products are available. Could not refresh products$detail.',
+            run,
+          );
+        } else {
+          report('Could not sync $step$detail', run);
+        }
       } finally {
         busy = false;
       }
