@@ -1,8 +1,45 @@
+import 'dart:async';
+import 'package:eazy_pos/features/pos/pos_screen.dart';
+import 'package:eazy_pos/shared/models/entities.dart';
 import 'package:eazy_pos/features/pos/barcode_resume.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('scanned product validates stock and submits the original barcode once', (tester) async {
+    final pending = Completer<Product>();
+    final drafts = <ProductDraft>[];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ScannedProductDialog(
+      barcode: '00123',
+      location: '7',
+      units: const [LookupOption(id: '1', name: 'Piece')],
+      taxes: const [],
+      save: (draft) {
+        drafts.add(draft);
+        return pending.future;
+      },
+    ))));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'Tea');
+    await tester.enterText(fields.at(1), '12.50');
+    final save = find.text('Save product');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(drafts, isEmpty);
+    await tester.enterText(fields.at(2), '5');
+    await tester.tap(save);
+    await tester.tap(save);
+    await tester.pump();
+    expect(drafts.single.sku, '00123');
+    expect(drafts.single.sellingPrice, 1250);
+    expect(drafts.single.openingStock, 5);
+    expect(drafts.single.locationIds, ['7']);
+    await tester.pumpWidget(const SizedBox());
+    pending.completeError(StateError('closed'));
+    await tester.pump();
+  });
+
   testWidgets('resume restores scanner and respects edits and payment', (
     tester,
   ) async {

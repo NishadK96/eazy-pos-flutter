@@ -63,6 +63,7 @@ class BackendController extends AsyncNotifier<void> {
   @override
   Future<void> build() async {
     final generation = ++_insightsGeneration;
+    _productsCreatedDuringRefresh.clear();
     final background =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
     if (background) {
@@ -100,6 +101,9 @@ class BackendController extends AsyncNotifier<void> {
       List<Product>? cachedProducts;
       List<Customer>? cachedCustomers;
       DateTime? cachedAt;
+      DateTime? productsSavedAt;
+      List<Map<String, dynamic>>? savedProductRows;
+      List<Map<String, dynamic>>? savedCustomerRows;
       try {
         if (cacheKey != null) {
           prefs = await SharedPreferences.getInstance();
@@ -117,6 +121,10 @@ class BackendController extends AsyncNotifier<void> {
             cachedProducts = products;
             cachedCustomers = customers;
             cachedAt = DateTime.tryParse('${data['saved_at']}');
+            productsSavedAt =
+                DateTime.tryParse('${data['products_saved_at']}') ?? cachedAt;
+            savedProductRows = (data['products'] as List).cast<Map<String, dynamic>>();
+            savedCustomerRows = (data['customers'] as List).cast<Map<String, dynamic>>();
           }
         }
       } catch (_) {
@@ -161,6 +169,13 @@ class BackendController extends AsyncNotifier<void> {
           cacheKey,
           hasCachedProducts: cachedProducts?.isNotEmpty == true &&
               snapshot.products.isNotEmpty,
+          recentProductRows: productsSavedAt != null &&
+                  DateTime.now().difference(productsSavedAt) < const Duration(minutes: 5)
+              ? savedProductRows
+              : null,
+          cachedProducts: cachedProducts ?? const [],
+          savedCustomerRows: savedCustomerRows ?? const [],
+          customersSavedAt: cachedAt,
         );
         if (cachedProducts == null) return;
       } else if (prefs != null && cacheKey != null) {
@@ -197,6 +212,10 @@ class BackendController extends AsyncNotifier<void> {
     SharedPreferences? prefs,
     String? key, {
     required bool hasCachedProducts,
+    required List<Map<String, dynamic>>? recentProductRows,
+    required List<Product> cachedProducts,
+    required List<Map<String, dynamic>> savedCustomerRows,
+    required DateTime? customersSavedAt,
   }) {
     bool active() => ref.mounted && generation == _insightsGeneration;
     void report(String message, [void Function()? retry]) {
@@ -210,19 +229,20 @@ class BackendController extends AsyncNotifier<void> {
     bool online() =>
         ref.read(offlinePosControllerProvider).asData?.value.offlineCheckout !=
         true;
-    List<Map<String, dynamic>>? readyRows;
-    final products = <Product>[];
-    var published = false;
+    var readyRows = recentProductRows;
+    final products = <Product>[if (recentProductRows != null) ...cachedProducts];
+    var published = recentProductRows != null;
     Future<void> run() async {
       if (busy || !active()) return;
       busy = true;
       var step = 'products';
-      report('Syncing products…');
+      report(readyRows == null ? 'Syncing products…' : 'Syncing customers…');
       try {
         final api = ref.read(apiProvider);
         final token = await _token();
         download.check();
-        if (readyRows == null) {
+        final fetchedProducts = readyRows == null;
+        if (fetchedProducts) {
           final rows = await api.productCatalogRows(token, download: download);
           download.check();
           report('Preparing products…');
@@ -241,8 +261,21 @@ class BackendController extends AsyncNotifier<void> {
           download.check();
         }
         if (!published && online()) {
-          ref.read(appStoreProvider.notifier).replaceOnlineProducts(products);
+          final store = ref.read(appStoreProvider.notifier);
+          store.replaceOnlineProducts([
+            ...products,
+            for (final entry in _productsCreatedDuringRefresh.entries)
+              if (!products.any((product) => product.id == entry.key)) entry.value,
+          ]);
+          _productsCreatedDuringRefresh.clear();
           published = true;
+        }
+        if (fetchedProducts && prefs != null && key != null) {
+          await _persistCatalog(prefs, key, {
+            'products': readyRows!,
+            'customers': savedCustomerRows,
+          }, productsOnly: true, customersSavedAt: customersSavedAt);
+          download.check();
         }
         step = 'customers';
         report('Syncing customers…');
@@ -286,11 +319,6 @@ class BackendController extends AsyncNotifier<void> {
         );
       } catch (error) {
         if (!active()) return;
-        if (step == 'customers') {
-          // A manual retry should see products added since this download.
-          readyRows = null;
-          published = false;
-        }
         if (step == 'customers' &&
             error is ApiException &&
             error.statusCode == 403) {
@@ -329,11 +357,18 @@ class BackendController extends AsyncNotifier<void> {
   Future<void> _persistCatalog(
     SharedPreferences prefs,
     String key,
-    Map<String, List<Map<String, dynamic>>> rows,
-  ) async {
+    Map<String, List<Map<String, dynamic>>> rows, {
+    bool productsOnly = false,
+    DateTime? customersSavedAt,
+  }) async {
     try {
       final generation = _insightsGeneration;
-      final payload = {...rows, 'saved_at': DateTime.now().toIso8601String()};
+      final now = DateTime.now().toIso8601String();
+      final payload = {
+        ...rows,
+        'saved_at': productsOnly ? customersSavedAt?.toIso8601String() : now,
+        'products_saved_at': now,
+      };
       final encoded = (rows['products']?.length ?? 0) >= 500
           ? await compute(_encodeStartupCatalog, payload)
           : jsonEncode(payload);
@@ -1141,9 +1176,12 @@ class BackendController extends AsyncNotifier<void> {
       .read(backendRepositoryProvider)
       .saleReturns(accessToken: await _token());
 
+  final _productsCreatedDuringRefresh = <String, Product>{};
+
   Future<Product> createProduct(
     ProductDraft draft, {
     bool quick = false,
+    bool reloadCatalog = true,
   }) async {
     final repository = ref.read(backendRepositoryProvider);
     final product = await _saveProductWithSessionRetry(
@@ -1154,7 +1192,12 @@ class BackendController extends AsyncNotifier<void> {
       ),
     );
     ref.read(appStoreProvider.notifier).upsertProduct(product);
-    ref.invalidateSelf();
+    if (reloadCatalog) {
+      ref.invalidateSelf();
+    } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows &&
+        catalogStatus.value?.retry == null && catalogStatus.value != null) {
+      _productsCreatedDuringRefresh[product.id] = product;
+    }
     return product;
   }
 

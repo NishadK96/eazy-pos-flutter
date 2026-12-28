@@ -28,6 +28,8 @@ import '../printers/application/printer_controller.dart';
 import '../printers/application/printer_document_service.dart';
 import '../printers/domain/printer_settings.dart';
 import '../store/app_store.dart';
+import '../offline_pos/presentation/offline_pos_controller.dart';
+import '../auth/auth_controller.dart';
 import '../settings/application/payment_method_settings_controller.dart';
 import '../settings/application/order_type_settings_controller.dart';
 import '../zatca/presentation/zatca_controller.dart';
@@ -2007,30 +2009,58 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     });
   }
 
+  List<Product>? _indexedProducts;
+  final _productsByBarcode = <String, Product>{};
+  bool _resolvingBarcode = false;
+
   Future<void> _addFromBarcode(AppState state) async {
-    final barcode = _barcodeController.text.trim().toLowerCase();
+    final scanned = _barcodeController.text.trim();
+    final barcode = scanned.toLowerCase();
     if (barcode.isEmpty) return;
-    var product = state.products
-        .where(
-          (item) =>
-              item.active &&
-              (item.barcode.toLowerCase() == barcode ||
-                  item.sku.toLowerCase() == barcode),
-        )
-        .firstOrNull;
+    if (!identical(_indexedProducts, state.products)) {
+      _indexedProducts = state.products;
+      _productsByBarcode.clear();
+      for (final item in state.products) {
+        if (!item.active) continue;
+        for (final code in [item.barcode, item.sku]) {
+          if (code.isNotEmpty) {
+            _productsByBarcode.putIfAbsent(code.trim().toLowerCase(), () => item);
+          }
+        }
+      }
+    }
+    var product = _productsByBarcode[barcode];
     if (product == null) {
+      if (_resolvingBarcode) return;
+      if (ref.read(offlinePosControllerProvider).asData?.value.offlineCheckout == true ||
+          ref.read(authControllerProvider).asData?.value == 'offline-local-session') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Product unavailable offline. Connect to EazyERP to check this barcode.')),
+        );
+        return;
+      }
+      _resolvingBarcode = true;
       try {
         final results = await ref
             .read(backendControllerProvider.notifier)
-            .lookupProducts(barcode, skuOnly: true);
-        product = results
-            .where(
-              (item) =>
-                  item.active &&
-                  (item.sku.toLowerCase() == barcode ||
-                      item.barcode.toLowerCase() == barcode),
-            )
-            .firstOrNull;
+            .lookupProducts(scanned, skuOnly: true);
+        final existing = results.where((item) =>
+            item.sku.toLowerCase() == barcode ||
+            item.barcode.toLowerCase() == barcode).firstOrNull;
+        if (!mounted || _barcodeController.text.trim() != scanned ||
+            ModalRoute.of(context)?.isCurrent != true) return;
+        if (existing != null && !existing.active) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('This product is inactive.')),
+          );
+          return;
+        }
+        if (existing != null) {
+          ref.read(appStoreProvider.notifier).upsertProduct(existing);
+          product = existing;
+        } else {
+          product = await _quickAddScannedProduct(scanned);
+        }
       } catch (error) {
         if (mounted)
           ScaffoldMessenger.of(context).showSnackBar(
@@ -2041,14 +2071,14 @@ class _PosScreenState extends ConsumerState<PosScreen> {
             ),
           );
         return;
+      } finally {
+        _resolvingBarcode = false;
       }
     }
     if (!mounted || _barcodeController.text.trim().toLowerCase() != barcode)
       return;
     if (product == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.tr('No matching product found'))),
-      );
+      _barcodeFocus.requestFocus();
       return;
     }
     final windows = defaultTargetPlatform == TargetPlatform.windows;
@@ -2059,6 +2089,47 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     if (!windows && defaultTargetPlatform != TargetPlatform.android) {
       _barcodeFocus.requestFocus();
     }
+  }
+
+  Future<Product?> _quickAddScannedProduct(String barcode) {
+    final state = ref.read(appStoreProvider);
+    final location = ref.read(cashRegisterControllerProvider).asData?.value?.locationId;
+    if (location == null || location.isEmpty || state.units.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Open a register and load product units before adding a product.'),
+      ));
+      return Future.value();
+    }
+    final backend = ref.read(backendControllerProvider.notifier);
+    return showDialog<Product>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ScannedProductDialog(
+        barcode: barcode,
+        units: state.units,
+        taxes: state.taxes,
+        save: (draft) => backend.createProduct(draft, quick: true, reloadCatalog: false),
+        location: location,
+      ),
+    );
+  }
+
+  Future<void> _confirmClearRetailCart() async {
+    final cart = ref.read(appStoreProvider).cart;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Clear cart?'),
+        content: const Text('Remove all items from the current cart?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Clear cart')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || !identical(cart, ref.read(appStoreProvider).cart)) return;
+    ref.read(appStoreProvider.notifier).clearCart();
+    ref.read(_posBarcodeFocusRequestProvider.notifier).request();
   }
 
   Widget _contextAction(
@@ -2836,6 +2907,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
+          _bottomAction(Icons.remove_shopping_cart_outlined, 'Clear cart', '',
+              state.cart.isEmpty ? null : _confirmClearRetailCart),
           _bottomAction(
             Icons.pause_rounded,
             'Hold Sale',
@@ -3586,7 +3659,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   );
 
   Future<void> _addProduct(Product product, {bool focusSearch = true}) async {
-    final modifiers = await selectProductModifiers(context, product);
+    final modifiers = product.modifierGroups.any((group) => group.isActive)
+        ? await selectProductModifiers(context, product)
+        : const <SelectedModifier>[];
     if (modifiers == null || !mounted) return;
     final lineId = CartLine(product: product, modifiers: modifiers).lineId;
     final previousQuantity = ref
@@ -3624,6 +3699,147 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   }
 
   void _openCartSheet(BuildContext context) => _openRetailPaymentSheet();
+}
+
+class ScannedProductDialog extends StatefulWidget {
+  const ScannedProductDialog({
+    super.key,
+    required this.barcode,
+    required this.units,
+    required this.taxes,
+    required this.location,
+    required this.save,
+  });
+
+  final String barcode, location;
+  final List<LookupOption> units, taxes;
+  final Future<Product> Function(ProductDraft) save;
+
+  @override
+  State<ScannedProductDialog> createState() => _ScannedProductDialogState();
+}
+
+class _ScannedProductDialogState extends State<ScannedProductDialog> {
+  final _form = GlobalKey<FormState>();
+  String _name = '', _price = '', _stock = '', _tax = '';
+  late String _unit = widget.units.length == 1 ? widget.units.single.id : '';
+  String? _error;
+  bool _saving = false;
+
+  double? get _amount => double.tryParse(_price.trim().replaceAll(',', '.'));
+
+  Future<void> _save() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final price = (_amount! * 100).round();
+      final rate = widget.taxes.where((tax) => tax.id == _tax).firstOrNull?.value ?? 0;
+      final product = await widget.save(ProductDraft(
+        name: _name.trim(),
+        sku: widget.barcode,
+        unitId: _unit,
+        taxId: _tax,
+        purchasePrice: 0,
+        sellingPrice: (price / (1 + rate / 100)).round(),
+        sellingPriceIncTax: price,
+        taxType: 'inclusive',
+        openingStock: int.parse(_stock.trim()),
+        locationIds: [widget.location],
+      ));
+      if (mounted) Navigator.pop(context, product);
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: AlertDialog(
+      scrollable: true,
+      title: const Text('Add scanned product'),
+      content: SizedBox(
+        width: 360,
+        child: Form(
+          key: _form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SelectableText(widget.barcode),
+              const SizedBox(height: 16),
+              TextFormField(
+                autofocus: true,
+                enabled: !_saving,
+                decoration: const InputDecoration(labelText: 'Product name'),
+                onChanged: (value) => _name = value,
+                validator: (value) => _name.trim().isEmpty ? 'Enter a product name' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                enabled: !_saving,
+                decoration: const InputDecoration(labelText: 'Selling price including tax'),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (value) => _price = value,
+                validator: (_) {
+                  final amount = _amount;
+                  return amount == null || !amount.isFinite || amount < 0 ||
+                      !(amount * 100).isFinite ? 'Enter a valid price' : null;
+                },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _unit.isEmpty ? null : _unit,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Unit'),
+                items: [
+                  for (final unit in widget.units)
+                    DropdownMenuItem(value: unit.id, child: Text(unit.name)),
+                ],
+                onChanged: _saving ? null : (value) => _unit = value ?? '',
+                validator: (_) => _unit.isEmpty ? 'Select a unit' : null,
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _tax,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Tax'),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('No tax')),
+                  for (final tax in widget.taxes.where((tax) => tax.id.isNotEmpty))
+                    DropdownMenuItem(value: tax.id, child: Text(tax.name)),
+                ],
+                onChanged: _saving ? null : (value) => _tax = value ?? '',
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                initialValue: _stock,
+                enabled: !_saving,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Opening stock'),
+                onChanged: (value) => _stock = value,
+                validator: (_) => (int.tryParse(_stock.trim()) ?? -1) < 0
+                    ? 'Enter a whole number of zero or more' : null,
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: _saving ? null : _save, child: Text(_saving ? 'Saving…' : 'Save product')),
+      ],
+    ),
+  );
 }
 
 class _RecentSalesDialog extends ConsumerStatefulWidget {
