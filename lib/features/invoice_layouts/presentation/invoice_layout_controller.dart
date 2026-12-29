@@ -226,7 +226,9 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       }
       if (_qrBusiness(locationId) != businessId) return;
       stage = 'cache_write';
-      if (!await preferences.setStringList(key, [identity.$1, identity.$2])) {
+      final seller = [identity.$1, identity.$2];
+      if (!listEquals(preferences.getStringList(key), seller) &&
+          !await preferences.setStringList(key, seller)) {
         log('result=failed reason=cache_write_failed');
         return;
       }

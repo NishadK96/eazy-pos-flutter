@@ -12,6 +12,7 @@ import '../../../apis/api.dart';
 import '../../../core/network/api_provider.dart';
 import '../../../shared/models/entities.dart';
 import '../../../core/utils/money.dart';
+import '../../../core/storage/windows_cache.dart';
 import '../../auth/auth_controller.dart';
 import '../../cash_register/presentation/cash_register_controller.dart';
 import '../../store/app_store.dart';
@@ -117,7 +118,7 @@ class BackendController extends AsyncNotifier<void> {
       try {
         if (cacheKey != null) {
           prefs = await SharedPreferences.getInstance();
-          final raw = prefs.getString(cacheKey);
+          final raw = prefs.getString(cacheKey) ?? await readWindowsCache(cacheKey);
           if (raw != null) {
             final data = (raw.length >= 512000
                 ? await compute(_decodeStartupCatalog, raw)
@@ -382,7 +383,9 @@ class BackendController extends AsyncNotifier<void> {
           ? await compute(_encodeStartupCatalog, payload)
           : jsonEncode(payload);
       if (ref.mounted && generation == _insightsGeneration) {
-        await prefs.setString(key, encoded);
+        if (!await writeWindowsCache(key, encoded)) {
+          await prefs.setString(key, encoded);
+        }
       }
     } catch (_) {
       // Browser or device storage can be full. The in-memory catalog is usable.

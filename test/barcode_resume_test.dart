@@ -3,9 +3,35 @@ import 'package:eazy_pos/features/pos/pos_screen.dart';
 import 'package:eazy_pos/shared/models/entities.dart';
 import 'package:eazy_pos/features/pos/barcode_resume.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Escape cancels the scanned product dialog without saving', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
+      builder: (context) => TextButton(
+        onPressed: () => showDialog<Product>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => ScannedProductDialog(
+            barcode: '00123',
+            location: '7',
+            units: const [LookupOption(id: '1', name: 'Piece')],
+            taxes: const [],
+            save: (_) => throw StateError('Unexpected save'),
+          ),
+        ),
+        child: const Text('Scan'),
+      ),
+    ))));
+    await tester.tap(find.text('Scan'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).first, 'Tea');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(ScannedProductDialog), findsNothing);
+  });
+
   testWidgets('scanned product validates stock and submits the original barcode once', (tester) async {
     final pending = Completer<Product>();
     final drafts = <ProductDraft>[];

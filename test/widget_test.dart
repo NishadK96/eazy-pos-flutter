@@ -14,7 +14,9 @@ import 'package:eazy_pos/features/backend/presentation/backend_controller.dart';
 import 'package:eazy_pos/features/cash_register/presentation/cash_register_controller.dart';
 import 'package:eazy_pos/features/home/module_screens.dart';
 import 'package:eazy_pos/features/pos/pos_screen.dart';
+import 'package:eazy_pos/features/settings/application/pos_operating_mode_controller.dart';
 import 'package:eazy_pos/features/printers/presentation/printer_settings_screen.dart';
+import 'package:eazy_pos/features/printers/application/printer_controller.dart';
 import 'package:eazy_pos/features/products/presentation/product_management_screens.dart';
 import 'package:eazy_pos/features/purchases/presentation/purchase_screens.dart';
 import 'package:eazy_pos/features/purchases/presentation/purchase_controller.dart';
@@ -232,6 +234,61 @@ void main() {
     );
   });
 
+  testWidgets('Retail search keeps the query by default and clears it when enabled', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final container = _keyboardCartContainer(withPurchaseAccess: true);
+    addTearDown(container.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: const _PosTestApp(),
+    ));
+    await tester.pumpAndSettle();
+    final field = find.descendant(
+      of: find.byType(RawAutocomplete<Product>),
+      matching: find.byType(TextField),
+    );
+    final product = container.read(appStoreProvider).products.first;
+    await tester.enterText(field, product.sku);
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Show purchase cost'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Cost '), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, product.sku);
+    expect(container.read(appStoreProvider).cart.first.quantity, 1);
+    await tester.tap(find.byTooltip('Hide purchase cost'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Cost '), findsNothing);
+    Future<void> selectProduct() async {
+      await tester.enterText(field, 'Keyboard');
+      await tester.pump();
+      final search = tester.widget<RawAutocomplete<Product>>(find.byType(RawAutocomplete<Product>));
+      search.textEditingController!.text = product.name;
+      search.onSelected!(product);
+      await tester.pumpAndSettle();
+    }
+    await selectProduct();
+    expect(tester.widget<TextField>(field).controller!.text, 'Keyboard');
+    await tester.tap(find.byTooltip('Adjust layout').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(CheckedPopupMenuItem<bool>));
+    await tester.pumpAndSettle();
+    expect((await SharedPreferences.getInstance()).getBool('retail.clear_search_after_add'), true);
+    await selectProduct();
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(
+      container.read(appStoreProvider).cart.singleWhere(
+        (line) => line.product.id == product.id,
+      ).quantity,
+      3,
+    );
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('F2 focuses the POS product search', (tester) async {
     await tester.pumpWidget(const ProviderScope(child: _PosTestApp()));
     await tester.pumpAndSettle();
@@ -245,15 +302,104 @@ void main() {
     expect(search.focusNode?.hasFocus, isTrue);
   });
 
-  testWidgets('F3 opens Recent Sales without leaving the POS', (tester) async {
+  testWidgets('F2 works from the barcode field and keeps scanner input separate', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final container = _keyboardCartContainer();
+    addTearDown(container.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: const _PosTestApp(),
+    ));
+    await tester.pumpAndSettle();
+    final barcode = find.widgetWithText(TextField, 'Barcode');
+    await tester.tap(barcode);
+    await tester.enterText(barcode, '123');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pump();
+    final search = tester.widget<RawAutocomplete<Product>>(find.byType(RawAutocomplete<Product>));
+    expect(search.focusNode!.hasFocus, isTrue);
+    expect(tester.widget<TextField>(barcode).controller!.text, '123');
+    expect(container.read(appStoreProvider).cart.last.quantity, 1);
+    await _controlShortcut(tester, LogicalKeyboardKey.keyB);
+    final controller = tester.widget<TextField>(barcode).controller!;
+    expect(tester.widget<TextField>(barcode).focusNode!.hasFocus, true);
+    expect(controller.selection.textInside(controller.text), '123');
+  });
+
+  testWidgets('Retail shortcuts open saved orders, latest receipt and quotation', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final container = _keyboardCartContainer();
+    addTearDown(container.dispose);
+    final store = container.read(appStoreProvider.notifier);
+    final cart = container.read(appStoreProvider).cart;
+    Sale sale(int day) => Sale(
+      localId: 'sale-$day', invoiceNo: 'INV-$day',
+      createdAt: DateTime(2026, 12, day), updatedAt: DateTime(2026, 12, day),
+      customer: const Customer(id: '1', name: 'Walk-in Customer'),
+      items: cart, paymentMethod: 'cash', total: 2500, tax: 0, discount: 0,
+      syncStatus: SyncStatus.synced,
+    );
+    store.replaceSales([sale(1), sale(2)]);
+    store.holdCart();
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container, child: const _PosTestApp(),
+    ));
+    await tester.pumpAndSettle();
+    await _controlShortcut(tester, LogicalKeyboardKey.keyO);
+    expect(find.text('Recall'), findsOneWidget);
+    expect(container.read(appStoreProvider).cart, isEmpty);
+    await tester.tap(find.text('Recall'));
+    await tester.pumpAndSettle();
+    await _controlShortcut(tester, LogicalKeyboardKey.keyP);
+    expect(find.widgetWithText(AlertDialog, 'INV-2'), findsOneWidget);
+    expect(find.text('Print'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await _controlShortcut(tester, LogicalKeyboardKey.keyQ);
+    expect(find.text('Save quotation'), findsWidgets);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(container.read(appStoreProvider).cart, hasLength(2));
+    await tester.tap(find.byTooltip('Adjust layout').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Keyboard shortcuts'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ctrl+D'), findsOneWidget);
+    expect(find.text('Ctrl+P'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Keyboard shortcuts'), findsNothing);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'POS keyboard controller');
+    const channel = MethodChannel('com.eazy.pos/bluetooth_printer');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final commands = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      commands.add(call.method);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await _controlShortcut(tester, LogicalKeyboardKey.keyD);
+    expect(commands, ['hasSunmiPrinter', 'openSunmiDrawer']);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(container.read(appStoreProvider).cart, hasLength(2));
+  });
+
+  testWidgets('F3 opens Item Search without leaving the POS', (tester) async {
     await tester.pumpWidget(const ProviderScope(child: _PosTestApp()));
     await tester.pumpAndSettle();
 
     await tester.sendKeyEvent(LogicalKeyboardKey.f3);
     await tester.pumpAndSettle();
 
-    expect(find.text('Recent Sales'), findsWidgets);
-    expect(find.text('No completed sales are available yet'), findsOneWidget);
+    expect(find.text('Select product'), findsOneWidget);
     expect(find.byType(PosScreen), findsOneWidget);
   });
 
@@ -268,8 +414,34 @@ void main() {
 
     expect(find.text('Select customer'), findsOneWidget);
     expect(find.text('Walk-in Customer'), findsWidgets);
-    expect(find.text('New customer'), findsOneWidget);
+    expect(find.text('Add customer'), findsOneWidget);
     expect(find.byType(PosScreen), findsOneWidget);
+  });
+
+  testWidgets('F5 confirms clear cart and Escape cancels it', (tester) async {
+    final container = _keyboardCartContainer();
+    addTearDown(container.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: const _PosTestApp(),
+    ));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+    await tester.pumpAndSettle();
+    expect(find.text('Clear cart?'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(container.read(appStoreProvider).cart, hasLength(2));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit5);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Clear Cart'));
+    await tester.pumpAndSettle();
+    expect(container.read(appStoreProvider).cart, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+    await tester.pumpAndSettle();
+    expect(find.text('Clear cart?'), findsNothing);
   });
 
   testWidgets('F6 holds the current retail sale', (tester) async {
@@ -371,7 +543,7 @@ void main() {
       3,
     );
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.sendKeyEvent(LogicalKeyboardKey.equal);
     await tester.pumpAndSettle();
     expect(
@@ -430,7 +602,10 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.f2);
     await tester.pump();
-    final search = tester.widget<TextField>(find.byType(TextField).first);
+    final search = tester.widget<TextField>(find.descendant(
+      of: find.byType(RawAutocomplete<Product>),
+      matching: find.byType(TextField),
+    ));
     expect(search.focusNode?.hasFocus, isTrue);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -487,7 +662,7 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.f4);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('New customer'));
+    await tester.tap(find.text('Add customer'));
     await tester.pumpAndSettle();
 
     expect(find.text('Customer name'), findsOneWidget);
@@ -1056,6 +1231,11 @@ class _ReadyBackendController extends BackendController {
   Future<void> build() async {}
 }
 
+class _RetailSearchBackend extends _ReadyBackendController {
+  @override
+  Future<List<Product>> lookupProducts(String query, {bool skuOnly = false}) async => [];
+}
+
 class _NoRegisterController extends CashRegisterController {
   @override
   Future<Never?> build() async => null;
@@ -1117,8 +1297,15 @@ ProviderContainer _creditSaleContainer({bool selectCreditCustomer = false}) {
   return container;
 }
 
-ProviderContainer _keyboardCartContainer() {
-  final container = ProviderContainer();
+ProviderContainer _keyboardCartContainer({bool withPurchaseAccess = false}) {
+  final container = ProviderContainer(overrides: [
+    if (withPurchaseAccess)
+      backendControllerProvider.overrideWith(_RetailSearchBackend.new),
+    if (withPurchaseAccess)
+      posRoleAccessProvider.overrideWith((ref) => const PosRoleAccess(
+        ConnectorAccess(isAdmin: false, permissions: {'purchase.view'}),
+      )),
+  ]);
   const first = Product(
     id: 'keyboard-first',
     name: 'Keyboard first product',
@@ -1160,6 +1347,18 @@ ProviderContainer _keyboardCartContainer() {
   return container;
 }
 
+Future<void> _controlShortcut(WidgetTester tester, LogicalKeyboardKey key) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  await tester.sendKeyEvent(key);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await tester.pumpAndSettle();
+}
+
+class _TestPrinterController extends PrinterController {
+  @override
+  Future<void> load() async {}
+}
+
 class _PosTestApp extends StatefulWidget {
   const _PosTestApp();
 
@@ -1173,7 +1372,10 @@ class _PosTestAppState extends State<_PosTestApp> {
     routes: [
       GoRoute(
         path: '/pos',
-        builder: (_, __) => const Scaffold(body: PosScreen()),
+        builder: (_, __) => ProviderScope(
+          overrides: [printerControllerProvider.overrideWith(_TestPrinterController.new)],
+          child: const Scaffold(body: PosScreen()),
+        ),
       ),
     ],
   );

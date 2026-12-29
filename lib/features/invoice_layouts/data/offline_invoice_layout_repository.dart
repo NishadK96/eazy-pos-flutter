@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../domain/invoice_layout_entities.dart';
+import '../../../core/storage/windows_cache.dart';
 
 class OfflineInvoiceLayoutRepository {
   static const _legacyPrefix = 'offline_invoice_layout_v1_';
@@ -13,6 +14,20 @@ class OfflineInvoiceLayoutRepository {
 
   String? _lastEncodedBundle;
   OfflineInvoiceLayoutBundle? _lastDecodedBundle;
+
+  Future<void> _saveIfChanged(SharedPreferences prefs, String key, String value) async {
+    if (prefs.getString(key) != value) await prefs.setString(key, value);
+  }
+
+  Future<String?> _readCache(String key) async =>
+      (await SharedPreferences.getInstance()).getString(key) ?? await readWindowsCache(key);
+
+  Future<void> _saveCache(String key, String value) async {
+    if (await _readCache(key) == value) return;
+    if (!await writeWindowsCache(key, value)) {
+      await (await SharedPreferences.getInstance()).setString(key, value);
+    }
+  }
 
   Future<String?> selectedProvisionalLayout(String locationId) async =>
       (await SharedPreferences.getInstance())
@@ -24,13 +39,12 @@ class OfflineInvoiceLayoutRepository {
     if (layoutId == null) {
       await preferences.remove(key);
     } else {
-      await preferences.setString(key, layoutId);
+      await _saveIfChanged(preferences, key, layoutId);
     }
   }
 
   Future<Uint8List?> loadIssuedAsset(String hash) async {
-    final encoded = (await SharedPreferences.getInstance())
-        .getString('issued_receipt_asset_v1_$hash');
+    final encoded = await _readCache('issued_receipt_asset_v1_$hash');
     if (encoded == null) return null;
     try {
       return base64Decode(encoded);
@@ -40,8 +54,7 @@ class OfflineInvoiceLayoutRepository {
   }
 
   Future<void> saveIssuedAsset(String hash, Uint8List bytes) async {
-    await (await SharedPreferences.getInstance())
-        .setString('issued_receipt_asset_v1_$hash', base64Encode(bytes));
+    await _saveCache('issued_receipt_asset_v1_$hash', base64Encode(bytes));
   }
 
   String _scope(String locationId, String documentType) =>
@@ -76,12 +89,13 @@ class OfflineInvoiceLayoutRepository {
       ),
     };
     final preferences = await SharedPreferences.getInstance();
-    await preferences.setString(
+    await _saveCache(
       _bundleKey(bundle.locationId, bundle.documentType, resolvedLayoutId),
       jsonEncode(payload),
     );
     if (selected) {
-      await preferences.setString(
+      await _saveIfChanged(
+        preferences,
         _selectionKey(bundle.locationId, bundle.documentType),
         resolvedLayoutId,
       );
@@ -98,7 +112,7 @@ class OfflineInvoiceLayoutRepository {
     );
     if (selectedLayoutId != null && selectedLayoutId.isNotEmpty) {
       return _decode(
-        preferences.getString(
+        await _readCache(
           _bundleKey(locationId, documentType, selectedLayoutId),
         ),
       );
@@ -111,7 +125,7 @@ class OfflineInvoiceLayoutRepository {
     String documentType,
     String layoutId,
   ) async => _decode(
-    (await SharedPreferences.getInstance()).getString(
+    await _readCache(
       _bundleKey(locationId, documentType, layoutId),
     ),
   );
@@ -139,7 +153,8 @@ class OfflineInvoiceLayoutRepository {
           )
           .toList(growable: false),
     };
-    await (await SharedPreferences.getInstance()).setString(
+    await _saveIfChanged(
+      await SharedPreferences.getInstance(),
       _catalogKey(catalog.locationId, catalog.documentType),
       jsonEncode(payload),
     );

@@ -7,6 +7,7 @@ import 'package:eazy_pos/shared/widgets/localized_text.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart' hide TextDirection;
@@ -32,6 +33,7 @@ import '../offline_pos/presentation/offline_pos_controller.dart';
 import '../auth/auth_controller.dart';
 import '../settings/application/payment_method_settings_controller.dart';
 import '../settings/application/order_type_settings_controller.dart';
+import '../settings/application/pos_operating_mode_controller.dart';
 import '../zatca/presentation/zatca_controller.dart';
 import 'customer_display.dart';
 import 'last_cash_sale.dart';
@@ -242,13 +244,107 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   bool _cartKeyboardActive = false;
   int _retailCartTextSize = 1;
   double _orderPanelWidth = 390;
+  static const _clearSearchKey = 'retail.clear_search_after_add';
+  bool _clearSearchAfterAdd = false;
 
   static const _retailCartTextScales = <double>[1, 1.15, 1.3];
 
   @override
   void initState() {
     super.initState();
+    _loadSearchPreference();
     FocusManager.instance.addEarlyKeyEventHandler(_handleEarlyCartKey);
+  }
+
+  Future<void> _loadSearchPreference() async {
+    final preferences = await SharedPreferences.getInstance();
+    if (mounted) {
+      setState(() => _clearSearchAfterAdd = preferences.getBool(_clearSearchKey) ?? false);
+    }
+  }
+
+  Future<void> _changeLayoutOption(Object value) async {
+    if (value == _RetailLayoutAction.shortcuts) {
+      await _showKeyboardShortcuts();
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        _posFocus.requestFocus();
+      }
+    } else if (value is double) {
+      setState(() => _orderPanelWidth = value);
+    } else if (value is bool) {
+      setState(() => _clearSearchAfterAdd = value);
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setBool(_clearSearchKey, value);
+    }
+  }
+
+  List<PopupMenuEntry<Object>> _layoutOptions(BuildContext context) => [
+    PopupMenuItem<double>(value: 340, child: Text(context.tr('Narrow order panel'))),
+    PopupMenuItem<double>(value: 390, child: Text(context.tr('Balanced layout'))),
+    PopupMenuItem<double>(value: 460, child: Text(context.tr('Wide order panel'))),
+    const PopupMenuDivider(),
+    CheckedPopupMenuItem<bool>(
+      checked: _clearSearchAfterAdd,
+      value: !_clearSearchAfterAdd,
+      child: Text(context.isArabic
+          ? 'مسح البحث بعد إضافة المنتج'
+          : 'Clear search after adding'),
+    ),
+    PopupMenuItem(
+      value: _RetailLayoutAction.shortcuts,
+      child: Text(context.isArabic ? 'اختصارات لوحة المفاتيح' : 'Keyboard shortcuts'),
+    ),
+  ];
+
+  Future<void> _showKeyboardShortcuts() async {
+    final arabic = context.isArabic;
+    final shortcuts = [
+      ('Ctrl+B', 'Focus barcode', 'الانتقال إلى الباركود'),
+      ('F2 / Ctrl+2', 'Search products', 'البحث عن المنتجات'),
+      ('F3 / Ctrl+3', 'Item Search', 'بحث الأصناف'),
+      ('F4 / Ctrl+4', 'Select customer', 'اختيار العميل'),
+      ('F5 / Ctrl+5', 'Clear Cart', 'مسح السلة'),
+      ('F6 / Ctrl+6', 'Hold Sale', 'تعليق البيع'),
+      ('Ctrl+O', 'Saved Orders', 'الطلبات المحفوظة'),
+      ('F7 / Ctrl+7', 'Recent Orders', 'الطلبات الأخيرة'),
+      ('Ctrl+P', 'Reprint latest receipt', 'إعادة طباعة آخر فاتورة'),
+      ('Ctrl+D', 'Open Drawer', 'فتح درج النقد'),
+      ('Ctrl+Q', 'Quotation', 'عرض سعر'),
+      ('F8 / Ctrl+8', 'Order Discount', 'خصم الطلب'),
+      ('F9', 'Pay Now', 'الدفع الآن'),
+      ('F10', 'Cash', 'نقداً'),
+      ('F11', 'Card', 'بطاقة'),
+      ('F12', 'Credit sale', 'بيع آجل'),
+      ('Esc', 'Close or cancel', 'إغلاق أو إلغاء'),
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: Text(arabic ? 'اختصارات لوحة المفاتيح' : 'Keyboard shortcuts'),
+        content: SizedBox(
+          width: 390,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (keys, label, translated) in shortcuts)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Row(children: [
+                    Expanded(child: Text(arabic ? translated : label)),
+                    const SizedBox(width: 12),
+                    Text(keys, textDirection: TextDirection.ltr,
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                  ]),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: Text(dialog.tr('Close'))),
+        ],
+      ),
+    );
   }
 
   @override
@@ -294,6 +390,16 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     });
     return CallbackShortcuts(
       bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyB, control: true, includeRepeats: false):
+            _focusBarcode,
+        const SingleActivator(LogicalKeyboardKey.keyO, control: true, includeRepeats: false):
+            _openSavedOrders,
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true, includeRepeats: false):
+            () => _openRecentSales(context, state, reprintLatest: true),
+        const SingleActivator(LogicalKeyboardKey.keyD, control: true, includeRepeats: false):
+            () => openPosDrawer(context, ref),
+        const SingleActivator(LogicalKeyboardKey.keyQ, control: true, includeRepeats: false):
+            _saveRetailQuotation,
         const SingleActivator(LogicalKeyboardKey.f2): _focusProductSearch,
         const SingleActivator(LogicalKeyboardKey.digit2, control: true):
             _focusProductSearch,
@@ -305,6 +411,10 @@ class _PosScreenState extends ConsumerState<PosScreen> {
             _openCustomerSelector(context, state),
         const SingleActivator(LogicalKeyboardKey.digit4, control: true): () =>
             _openCustomerSelector(context, state),
+        const SingleActivator(LogicalKeyboardKey.f5, includeRepeats: false):
+            _confirmClearRetailCart,
+        const SingleActivator(LogicalKeyboardKey.digit5, control: true, includeRepeats: false):
+            _confirmClearRetailCart,
         const SingleActivator(LogicalKeyboardKey.f6): _holdRetailSale,
         const SingleActivator(LogicalKeyboardKey.digit6, control: true):
             _holdRetailSale,
@@ -426,6 +536,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   }
 
   KeyEventResult _handleEarlyCartKey(KeyEvent event) {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+      return KeyEventResult.ignored;
+    }
     final focusContext = FocusManager.instance.primaryFocus?.context;
     final editing =
         focusContext?.widget is EditableText ||
@@ -441,27 +554,15 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       return KeyEventResult.ignored;
     }
     _cartKeyboardActive = true;
+    if (_searchFocus.hasFocus) {
+      final cart = ref.read(appStoreProvider).cart;
+      ref.read(_posCartKeyboardProvider.notifier).select(cart.last.lineId);
+      _posFocus.requestFocus();
+      return KeyEventResult.handled;
+    }
     _searchFocus.unfocus();
     _posFocus.requestFocus();
-    final state = ref.read(appStoreProvider);
-    final retailDesktop = mounted && MediaQuery.sizeOf(context).width >= 930;
-    final visualLines = retailDesktop
-        ? state.cart
-        : state.cart.reversed.toList(growable: false);
-    final keyboardState = ref.read(_posCartKeyboardProvider);
-    final keyboard = ref.read(_posCartKeyboardProvider.notifier);
-    if (keyboardState.paySelected) return KeyEventResult.handled;
-    var selectedIndex = visualLines.indexWhere(
-      (line) => line.lineId == keyboardState.selectedProductId,
-    );
-    if (selectedIndex < 0) selectedIndex = 0;
-    if (!retailDesktop && selectedIndex == visualLines.length - 1) {
-      keyboard.selectPay();
-    } else {
-      final next = (selectedIndex + 1).clamp(0, visualLines.length - 1);
-      keyboard.select(visualLines[next].lineId);
-    }
-    return KeyEventResult.handled;
+    return ref.read(_posCartKeyDispatcherProvider.notifier).dispatch(event);
   }
 
   void _editGrossDiscount() {
@@ -486,15 +587,31 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     );
   }
 
-  Future<void> _openRecentSales(BuildContext context, AppState state) async {
+  void _focusBarcode() {
+    if (_quickActionOpen || !mounted) return;
+    _barcodeFocus.requestFocus();
+    _barcodeController.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _barcodeController.text.length,
+    );
+  }
+
+  void _openSavedOrders() {
+    if (_quickActionOpen || !mounted) return;
+    ref.read(_retailPanelTabProvider.notifier).select(1);
+    if (MediaQuery.sizeOf(context).width < 930) _openRetailPaymentSheet();
+  }
+
+  Future<void> _openRecentSales(BuildContext context, AppState state, {
+    bool reprintLatest = false,
+  }) async {
     if (_quickActionOpen || !mounted) return;
     _quickActionOpen = true;
-    FocusManager.instance.primaryFocus?.unfocus();
     try {
       await showDialog<void>(
         context: context,
         barrierDismissible: true,
-        builder: (_) => _RecentSalesDialog(sales: state.sales),
+        builder: (_) => _RecentSalesDialog(sales: state.sales, reprintLatest: reprintLatest),
       );
     } finally {
       _quickActionOpen = false;
@@ -507,7 +624,6 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   ) async {
     if (_quickActionOpen || !mounted) return;
     _quickActionOpen = true;
-    FocusManager.instance.primaryFocus?.unfocus();
     try {
       await showPosCustomerSelector(context, ref, state);
     } finally {
@@ -596,24 +712,10 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                     const SizedBox(height: 4),
                     Align(
                       alignment: AlignmentDirectional.centerEnd,
-                      child: PopupMenuButton<double>(
+                      child: PopupMenuButton<Object>(
                         tooltip: context.tr('Order panel width'),
-                        onSelected: (value) =>
-                            setState(() => _orderPanelWidth = value),
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: 340,
-                            child: Text(context.tr('Narrow order panel')),
-                          ),
-                          PopupMenuItem(
-                            value: 390,
-                            child: Text(context.tr('Balanced layout')),
-                          ),
-                          PopupMenuItem(
-                            value: 460,
-                            child: Text(context.tr('Wide order panel')),
-                          ),
-                        ],
+                        onSelected: _changeLayoutOption,
+                        itemBuilder: _layoutOptions,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 6),
                           child: Row(
@@ -814,6 +916,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
 
   Widget _compactRetailCart(AppState state) {
     final keyboardState = ref.watch(_posCartKeyboardProvider);
+    _registerRetailCartKeys(state, keyboardState.selectedProductId);
     return Surface(
       padding: EdgeInsets.zero,
       child: Column(
@@ -1091,14 +1194,10 @@ class _PosScreenState extends ConsumerState<PosScreen> {
 
   Widget _orderPanelLayoutControl({
     bool compact = false,
-  }) => PopupMenuButton<double>(
+  }) => PopupMenuButton<Object>(
     tooltip: context.tr('Adjust layout'),
-    onSelected: (value) => setState(() => _orderPanelWidth = value),
-    itemBuilder: (context) => [
-      PopupMenuItem(value: 340, child: Text(context.tr('Narrow order panel'))),
-      PopupMenuItem(value: 390, child: Text(context.tr('Balanced layout'))),
-      PopupMenuItem(value: 460, child: Text(context.tr('Wide order panel'))),
-    ],
+    onSelected: _changeLayoutOption,
+    itemBuilder: _layoutOptions,
     child: Container(
       width: compact ? 40 : 64,
       height: compact ? 30 : 60,
@@ -1802,6 +1901,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
               ),
           optionsViewBuilder: (context, onSelected, options) {
             int? hoveredIndex;
+            String? visibleCostId;
+            final canViewCost = ref.read(posRoleAccessProvider).asData?.value
+                .allowsAny(const {'purchase.view', 'purchases.view'}) == true;
             return StatefulBuilder(
               builder: (context, setOptionsState) => Builder(
                 builder: (optionsContext) {
@@ -1856,6 +1958,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                           itemBuilder: (_, index) {
                             final product = options.elementAt(index);
                             final available = _canSell(product);
+                            final showCost = visibleCostId == product.id;
                             return Builder(
                               builder: (rowContext) {
                                 final keyboardHighlighted =
@@ -1942,18 +2045,41 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                                           ),
                                           const SizedBox(width: 10),
                                         ],
-                                        Text(
-                                          money(product.sellingPrice),
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w800,
-                                            color: !available
-                                                ? AppColors.muted
-                                                : highlighted
-                                                ? AppColors.primary
-                                                : AppColors.ink,
-                                          ),
+                                        Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment: CrossAxisAlignment.end,
+                                          children: [
+                                            Text(
+                                              money(product.sellingPrice),
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w800,
+                                                color: !available
+                                                    ? AppColors.muted
+                                                    : highlighted
+                                                    ? AppColors.primary
+                                                    : AppColors.ink,
+                                              ),
+                                            ),
+                                            if (canViewCost && showCost)
+                                              _purchaseCostLabel(context, product),
+                                          ],
                                         ),
+                                        if (canViewCost)
+                                          ExcludeFocus(
+                                            child: IconButton(
+                                              tooltip: context.isArabic
+                                                  ? (showCost ? 'إخفاء تكلفة الشراء' : 'عرض تكلفة الشراء')
+                                                  : (showCost ? 'Hide purchase cost' : 'Show purchase cost'),
+                                              iconSize: 18,
+                                              icon: Icon(showCost
+                                                  ? Icons.visibility_off_outlined
+                                                  : Icons.visibility_outlined),
+                                              onPressed: () => setOptionsState(() {
+                                                visibleCostId = showCost ? null : product.id;
+                                              }),
+                                            ),
+                                          ),
                                       ],
                                     ),
                                   ),
@@ -1974,6 +2100,20 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     ),
   );
 
+  Widget _purchaseCostLabel(BuildContext context, Product product) {
+    final details = product.editDetails;
+    final cost = details == null
+        ? product.purchasePrice
+        : details.purchasePriceIncTax ?? details.purchasePrice;
+    final label = context.isArabic ? 'التكلفة' : 'Cost';
+    final value = cost == null ? context.tr('Unavailable') : money(cost);
+    return Text('$label $value', style: const TextStyle(
+      fontSize: 11,
+      color: AppColors.muted,
+      fontWeight: FontWeight.w600,
+    ));
+  }
+
   Future<void> _addSearchSuggestion(Product product) async {
     // RawAutocomplete writes the selected product's display name into its
     // controller before invoking onSelected. Reset its selection state before
@@ -1986,8 +2126,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       _restoreSearchQuery(query);
       return;
     }
-    await _addProduct(product);
+    final added = await _addProduct(product);
     if (!mounted) return;
+    if (added && _clearSearchAfterAdd) return;
     _restoreSearchQuery(query);
   }
 
@@ -2000,7 +2141,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       _searchFocus.requestFocus();
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || _searchController.text.isNotEmpty) return;
       _searchController.value = TextEditingValue(
         text: query,
         selection: TextSelection.collapsed(offset: query.length),
@@ -2078,6 +2219,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     if (!mounted || _barcodeController.text.trim().toLowerCase() != barcode)
       return;
     if (product == null) {
+      _barcodeController.clear();
       _barcodeFocus.requestFocus();
       return;
     }
@@ -2116,14 +2258,17 @@ class _PosScreenState extends ConsumerState<PosScreen> {
 
   Future<void> _confirmClearRetailCart() async {
     final cart = ref.read(appStoreProvider).cart;
+    if (cart.isEmpty || _quickActionOpen || ModalRoute.of(context)?.isCurrent != true) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('Clear cart?'),
-        content: const Text('Remove all items from the current cart?'),
+        title: Text(dialog.isArabic ? 'مسح السلة؟' : 'Clear cart?'),
+        content: Text(dialog.isArabic
+            ? 'هل تريد إزالة جميع الأصناف من السلة الحالية؟'
+            : 'Remove all items from the current cart?'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Clear cart')),
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(dialog.tr('Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(dialog.tr('Clear Cart'))),
         ],
       ),
     );
@@ -2189,7 +2334,6 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   }) async {
     if (_quickActionOpen) return;
     _quickActionOpen = true;
-    FocusManager.instance.primaryFocus?.unfocus();
     try {
       await showDialog<void>(
         context: context,
@@ -2199,10 +2343,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           recentProductIds: _recent,
           initialQuery: initialQuery,
           canSell: _canSell,
-          onAdd: (product) async {
-            await _addProduct(product);
-            if (mounted) setState(() {});
-          },
+          clearAfterAdd: _clearSearchAfterAdd,
+          onAdd: _addProduct,
         ),
       );
     } finally {
@@ -2520,9 +2662,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         }
       });
     }
-    ref
-        .read(_posCartKeyDispatcherProvider.notifier)
-        .register((event) => _handleRetailCartKey(state, selectedId, event));
+    _registerRetailCartKeys(state, selectedId);
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(
         textScaler: TextScaler.linear(
@@ -2852,50 +2992,15 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     );
   }
 
-  KeyEventResult _handleRetailCartKey(
-    AppState state,
-    String? selectedId,
-    KeyEvent event,
-  ) {
-    if (event is! KeyDownEvent || state.cart.isEmpty) {
-      return KeyEventResult.ignored;
-    }
-    final key = event.logicalKey;
-    final keyboard = ref.read(_posCartKeyboardProvider.notifier);
-    var index = state.cart.indexWhere((line) => line.lineId == selectedId);
-    if (index < 0) index = 0;
-    final line = state.cart[index];
-    if (key == LogicalKeyboardKey.arrowDown ||
-        key == LogicalKeyboardKey.arrowUp) {
-      _cartKeyboardActive = true;
-      final delta = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
-      final next = (index + delta).clamp(0, state.cart.length - 1);
-      keyboard.select(state.cart[next].lineId);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.add ||
-        key == LogicalKeyboardKey.numpadAdd ||
-        key == LogicalKeyboardKey.equal) {
-      ref.read(appStoreProvider.notifier).quantity(line.lineId, 1);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.minus ||
-        key == LogicalKeyboardKey.numpadSubtract) {
-      if (line.quantity > 1) {
-        ref.read(appStoreProvider.notifier).quantity(line.lineId, -1);
+  void _registerRetailCartKeys(AppState state, String? selectedId) {
+    ref.read(_posCartKeyDispatcherProvider.notifier).register((event) {
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+        return KeyEventResult.ignored;
       }
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.delete) {
-      ref.read(appStoreProvider.notifier).remove(line.lineId);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter) {
-      _showUnitPriceEditor(context, ref, line);
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
+      return const _CurrentOrder(retailPanel: true)._handleCartKey(
+        context, ref, state, state.cart, selectedId ?? state.cart.lastOrNull?.lineId, event,
+      );
+    });
   }
 
   Widget _retailQuickActions(AppState state) => Surface(
@@ -2907,7 +3012,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          _bottomAction(Icons.remove_shopping_cart_outlined, 'Clear cart', '',
+          _bottomAction(Icons.remove_shopping_cart_outlined, 'Clear Cart', 'F5',
               state.cart.isEmpty ? null : _confirmClearRetailCart),
           _bottomAction(
             Icons.pause_rounded,
@@ -2933,12 +3038,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
             'F7',
             () => _openRecentSales(context, state),
           ),
-          _bottomAction(Icons.receipt_long_outlined, 'Saved Orders', '', () {
-            ref.read(_retailPanelTabProvider.notifier).select(1);
-            if (MediaQuery.sizeOf(context).width < 930) {
-              _openRetailPaymentSheet();
-            }
-          }),
+          _bottomAction(Icons.receipt_long_outlined, 'Saved Orders', 'Ctrl+O', _openSavedOrders),
           _bottomAction(
             Icons.percent_rounded,
             'Order Discount',
@@ -2970,6 +3070,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   );
 
   Future<void> _saveRetailQuotation() async {
+    if (_quickActionOpen || ref.read(appStoreProvider).cart.isEmpty) return;
     try {
       final created = await const _CurrentOrder()._saveQuotation(context, ref);
       if (created == null || !mounted) return;
@@ -3658,11 +3759,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     ),
   );
 
-  Future<void> _addProduct(Product product, {bool focusSearch = true}) async {
+  Future<bool> _addProduct(Product product, {bool focusSearch = true}) async {
+    final search = _searchController.text;
     final modifiers = product.modifierGroups.any((group) => group.isActive)
         ? await selectProductModifiers(context, product)
         : const <SelectedModifier>[];
-    if (modifiers == null || !mounted) return;
+    if (modifiers == null || !mounted) return false;
     final lineId = CartLine(product: product, modifiers: modifiers).lineId;
     final previousQuantity = ref
         .read(appStoreProvider)
@@ -3677,9 +3779,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         .cart
         .where((line) => line.lineId == lineId)
         .fold<double>(0, (total, line) => total + line.quantity);
-    if (updatedQuantity <= previousQuantity) return;
+    if (updatedQuantity <= previousQuantity) return false;
     ref.read(_posCartKeyboardProvider.notifier).select(lineId);
+    final clearSearch = focusSearch && _clearSearchAfterAdd && _searchController.text == search;
+    if (clearSearch) _searchController.clear();
     setState(() {
+      if (clearSearch) _query = '';
       _recent.remove(product.id);
       _recent.insert(0, product.id);
       if (_recent.length > 12) _recent.removeLast();
@@ -3687,6 +3792,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     if (focusSearch && defaultTargetPlatform != TargetPlatform.android) {
       _focusProductSearch();
     }
+    return true;
   }
 
   bool _canSell(Product product) {
@@ -3699,6 +3805,19 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   }
 
   void _openCartSheet(BuildContext context) => _openRetailPaymentSheet();
+}
+
+Widget _escapeToClose(BuildContext context, Widget child, {bool enabled = true}) {
+  return CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): () {
+        if (enabled && ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.of(context).maybePop();
+        }
+      },
+    },
+    child: Focus(autofocus: true, child: child),
+  );
 }
 
 class ScannedProductDialog extends StatefulWidget {
@@ -3758,7 +3877,7 @@ class _ScannedProductDialogState extends State<ScannedProductDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
+  Widget build(BuildContext context) => _escapeToClose(context, PopScope(
     canPop: !_saving,
     child: AlertDialog(
       scrollable: true,
@@ -3839,13 +3958,16 @@ class _ScannedProductDialogState extends State<ScannedProductDialog> {
         FilledButton(onPressed: _saving ? null : _save, child: Text(_saving ? 'Saving…' : 'Save product')),
       ],
     ),
-  );
+  ), enabled: !_saving);
 }
 
+enum _RetailLayoutAction { shortcuts }
+
 class _RecentSalesDialog extends ConsumerStatefulWidget {
-  const _RecentSalesDialog({required this.sales});
+  const _RecentSalesDialog({required this.sales, this.reprintLatest = false});
 
   final List<Sale> sales;
+  final bool reprintLatest;
 
   @override
   ConsumerState<_RecentSalesDialog> createState() => _RecentSalesDialogState();
@@ -3876,6 +3998,9 @@ class _RecentSalesDialogState extends ConsumerState<_RecentSalesDialog> {
             })
             .toList(growable: false)
           ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    if (widget.reprintLatest && sales.isNotEmpty) {
+      return _saleDetails(context, sales.first);
+    }
 
     final size = MediaQuery.sizeOf(context);
     final mobile = size.width < 700;
@@ -4238,7 +4363,11 @@ class _RecentSalesDialogState extends ConsumerState<_RecentSalesDialog> {
               ),
               SizedBox(
                 width: 158,
-                child: Row(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     IconButton(
@@ -4258,6 +4387,7 @@ class _RecentSalesDialogState extends ConsumerState<_RecentSalesDialog> {
                     ),
                     _saleMenu(sale),
                   ],
+                  ),
                 ),
               ),
             ],
@@ -4346,7 +4476,10 @@ class _RecentSalesDialogState extends ConsumerState<_RecentSalesDialog> {
 
   Future<void> _showSaleDetails(Sale sale) => showDialog<void>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
+    builder: (dialogContext) => _saleDetails(dialogContext, sale),
+  );
+
+  Widget _saleDetails(BuildContext dialogContext, Sale sale) => AlertDialog(
       title: Text(sale.invoiceNo),
       content: SizedBox(
         width: 480,
@@ -4422,7 +4555,6 @@ class _RecentSalesDialogState extends ConsumerState<_RecentSalesDialog> {
           child: Text(context.tr('Close')),
         ),
       ],
-    ),
   );
 
   Future<void> _printSale(Sale sale) async {
@@ -5155,6 +5287,7 @@ class _RetailCartHeader extends StatelessWidget {
 
 class _RetailProductSelector extends StatefulWidget {
   const _RetailProductSelector({
+    required this.clearAfterAdd,
     required this.products,
     required this.categories,
     required this.recentProductIds,
@@ -5167,13 +5300,23 @@ class _RetailProductSelector extends StatefulWidget {
   final List<String> recentProductIds;
   final String initialQuery;
   final bool Function(Product) canSell;
-  final Future<void> Function(Product) onAdd;
+  final bool clearAfterAdd;
+  final Future<bool> Function(Product) onAdd;
 
   @override
   State<_RetailProductSelector> createState() => _RetailProductSelectorState();
 }
 
 class _RetailProductSelectorState extends State<_RetailProductSelector> {
+  Future<void> _add(Product product) async {
+    final query = search.text;
+    final added = await widget.onAdd(product);
+    if (mounted && added && widget.clearAfterAdd && search.text == query) {
+      search.clear();
+      setState(() {});
+    }
+  }
+
   late final TextEditingController search = TextEditingController(
     text: widget.initialQuery,
   );
@@ -5346,7 +5489,7 @@ class _RetailProductSelectorState extends State<_RetailProductSelector> {
                                       )
                                     : VisualDensity.standard,
                                 onPressed: enabled
-                                    ? () => widget.onAdd(product)
+                                    ? () => _add(product)
                                     : null,
                                 icon: Icon(
                                   Icons.add_rounded,
@@ -5354,7 +5497,7 @@ class _RetailProductSelectorState extends State<_RetailProductSelector> {
                                 ),
                               ),
                               onTap: enabled
-                                  ? () => widget.onAdd(product)
+                                  ? () => _add(product)
                                   : null,
                             ),
                           );
@@ -5827,7 +5970,10 @@ class _CurrentOrder extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 6),
-            SizedBox(
+            Semantics(
+              key: const ValueKey('pos-pay-keyboard-target'),
+              selected: keyboard.paySelected,
+              child: SizedBox(
               width: double.infinity,
               height: 46,
               child: state.cart.isNotEmpty && !state.hasCheckoutCustomer
@@ -5856,10 +6002,11 @@ class _CurrentOrder extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    _paymentKeyBadge('F9', onPrimary: true),
+                    _paymentKeyBadge(keyboard.paySelected ? 'ENTER' : 'F9', onPrimary: true),
                   ],
                 ),
               ),
+            ),
             ),
             const SizedBox(height: 6),
             _paymentShortcuts(context, ref, state),
@@ -6290,11 +6437,17 @@ class _CurrentOrder extends ConsumerWidget {
     }
     final digit = _quantityDigit(key);
     if (digit != null) {
+      if (retailPanel && ref.read(_posCartKeyboardProvider).keypadTarget == null) {
+        keyboard.beginEdit(selectedLine.lineId, _CartKeypadTarget.quantity);
+      }
       keyboard.appendQuantityDigit(digit);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.period ||
         key == LogicalKeyboardKey.numpadDecimal) {
+      if (retailPanel && ref.read(_posCartKeyboardProvider).keypadTarget == null) {
+        keyboard.beginEdit(selectedLine.lineId, _CartKeypadTarget.quantity);
+      }
       keyboard.appendDecimal();
       return KeyEventResult.handled;
     }
@@ -6318,6 +6471,10 @@ class _CurrentOrder extends ConsumerWidget {
         key == LogicalKeyboardKey.numpadEnter) {
       final buffer = ref.read(_posCartKeyboardProvider).quantityBuffer;
       if (buffer.isNotEmpty) {
+        if (retailPanel) {
+          _applyTouchKeypadValue(context, ref, state, selectedLine.lineId);
+          return KeyEventResult.handled;
+        }
         final requested = double.tryParse(buffer);
         keyboard.clearQuantity();
         if (requested == null || requested <= 0) return KeyEventResult.handled;
@@ -7648,7 +7805,7 @@ class _CurrentOrder extends ConsumerWidget {
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
+        builder: (context, setDialogState) => _escapeToClose(context, AlertDialog(
           insetPadding: const EdgeInsets.symmetric(
             horizontal: 16,
             vertical: 20,
@@ -8155,7 +8312,7 @@ class _CurrentOrder extends ConsumerWidget {
                 ),
               ),
           ],
-        ),
+        )),
       ),
     );
     for (final controller in [
@@ -9458,7 +9615,7 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
+        builder: (context, setDialogState) => _escapeToClose(context, AlertDialog(
           title: Text(context.tr('New customer')),
           content: SizedBox(
             width: 440,
@@ -9573,7 +9730,7 @@ class _CustomerSelectorDialogState extends State<_CustomerSelectorDialog> {
               ),
             ),
           ],
-        ),
+        ), enabled: !saving),
       ),
     );
     name.dispose();

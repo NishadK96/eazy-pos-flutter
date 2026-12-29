@@ -599,9 +599,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     return Scaffold(
       body: Row(
         children: [
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
+          Container(
             width: navExpanded ? 244 : (compactPosSidebar ? 64 : 82),
             color: AppColors.navy,
             child: SafeArea(
@@ -622,6 +620,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                               children: [
                                 Text(
                                   businessName,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontWeight: FontWeight.w900,
@@ -729,8 +729,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                                             ),
                                           ),
                                         if (navExpanded)
-                                          Text(
+                                          Expanded(child: Text(
                                             context.tr(shellDestinations[i].$2),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
                                               color:
                                                   _matchesRoute(
@@ -747,7 +749,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                                                   ? FontWeight.w700
                                                   : FontWeight.w500,
                                             ),
-                                          ),
+                                          )),
                                       ],
                                     ),
                                   ),
@@ -798,6 +800,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                                   children: [
                                     Text(
                                       userName,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         color: Colors.white,
                                         fontWeight: FontWeight.w700,

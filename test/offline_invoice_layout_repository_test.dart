@@ -1,4 +1,7 @@
 import 'dart:typed_data';
+import 'dart:io';
+import 'dart:convert';
+import 'package:eazy_pos/core/storage/windows_cache_io.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,6 +12,31 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('Windows migration preserves queue, IDs and unrelated preferences', () async {
+    final root = await Directory.systemTemp.createTemp('pos-cache-test');
+    addTearDown(() => root.delete(recursive: true));
+    final prefs = File('${root.path}/shared_preferences.json');
+    final retained = {
+      'flutter.offline_pos_queue_v1': '[{"client_transaction_id":"abc"}]',
+      'flutter.offline_print_sequence_70_74': 18,
+      'flutter.offline_invoice_layout_v2_selection_3_pos': '4',
+      'flutter.other': true,
+    };
+    final catalog = 'a' * 1100000;
+    await prefs.writeAsString(jsonEncode({
+      ...retained,
+      'flutter.startup.catalog.v1.test': catalog,
+      'flutter.offline_invoice_layout_v2_bundle_3_pos_4': 'bundle',
+    }));
+    await migrateCacheFiles(root.path);
+    expect(jsonDecode(await prefs.readAsString()), retained);
+    final files = await Directory('${root.path}/cache-v1').list().toList();
+    expect(await Future.wait(files.cast<File>().map((file) => file.readAsString())),
+        unorderedEquals([catalog, 'bundle']));
+    await migrateCacheFiles(root.path);
+    expect(jsonDecode(await prefs.readAsString()), retained);
+  });
 
   test('stores every offline layout and loads the assigned one', () async {
     final repository = OfflineInvoiceLayoutRepository();
