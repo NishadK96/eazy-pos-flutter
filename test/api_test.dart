@@ -2124,6 +2124,28 @@ void main() {
     expect(sale['pay_term_type'], 'days');
   });
 
+  test('quick product retains VAT on the first cart line when ERP omits tax details', () async {
+    final api = Api(client: MockClient((request) async {
+      expect(request.body, matches(RegExp(r'name="tax"\r?\n\r?\n3')));
+      return http.Response(
+        '{"data":{"id":8,"tax":3,"product_variations":[{"variations":[{"id":11}]}]}}',
+        201,
+      );
+    }));
+    final product = await api.createProduct(
+      accessToken: 'token', quick: true,
+      draft: const ProductDraft(
+        name: 'Tea', sku: '00123', unitId: '1', purchasePrice: 0,
+        sellingPrice: 1000, sellingPriceIncTax: 1150, taxId: '3',
+        taxPercent: 15, taxType: 'inclusive', openingStock: 5, locationIds: ['1'],
+      ),
+    );
+    final line = CartLine(product: product);
+    expect(product.taxId, '3');
+    expect(line.tax, 150);
+    expect(line.total, 1150);
+  });
+
   test('quick product saves retain the barcode when ERP returns only variation IDs', () async {
     final api = Api(client: MockClient((request) async => http.Response(
       '{"data":{"id":8,"product_variations":[{"variations":[{"id":11}]}]}}',

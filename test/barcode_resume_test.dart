@@ -39,7 +39,7 @@ void main() {
       barcode: '00123',
       location: '7',
       units: const [LookupOption(id: '1', name: 'Piece')],
-      taxes: const [],
+      taxes: const [LookupOption(id: '3', name: 'VAT', value: 15)],
       save: (draft) {
         drafts.add(draft);
         return pending.future;
@@ -48,17 +48,28 @@ void main() {
     await tester.pumpAndSettle();
     final fields = find.byType(TextFormField);
     await tester.enterText(fields.at(0), 'Tea');
-    await tester.enterText(fields.at(1), '12.50');
+    await tester.enterText(fields.at(1), '11.50');
     final save = find.text('Save product');
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(drafts, isEmpty);
     await tester.enterText(fields.at(2), '5');
     await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(drafts, isEmpty);
+    expect(find.text('Select a tax rate or No tax'), findsOneWidget);
+    await tester.tap(find.text('VAT / Tax'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VAT (15%)').last);
+    await tester.pumpAndSettle();
+    await tester.tap(save);
     await tester.tap(save);
     await tester.pump();
     expect(drafts.single.sku, '00123');
-    expect(drafts.single.sellingPrice, 1250);
+    expect(drafts.single.sellingPrice, 1000);
+    expect(drafts.single.sellingPriceIncTax, 1150);
+    expect(drafts.single.taxId, '3');
+    expect(drafts.single.taxPercent, 15);
     expect(drafts.single.openingStock, 5);
     expect(drafts.single.locationIds, ['7']);
     await tester.pumpWidget(const SizedBox());

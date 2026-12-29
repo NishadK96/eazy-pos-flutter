@@ -92,6 +92,7 @@ class Product {
     String? unit,
     String? unitId,
     String? taxId,
+    double? taxPercent,
     int? purchasePrice,
     int? sellingPrice,
     double? stock,
@@ -113,7 +114,7 @@ class Product {
     stock: stock ?? this.stock,
     minimumStock: minimumStock ?? this.minimumStock,
     variationId: variationId,
-    taxPercent: taxPercent,
+    taxPercent: taxPercent ?? this.taxPercent,
     sellingPriceIncludesTax: sellingPriceIncludesTax,
     unit: unit ?? this.unit,
     unitId: unitId ?? this.unitId,
@@ -278,6 +279,7 @@ class ProductDraft {
     this.sku = '',
     this.categoryId = '',
     this.taxId = '',
+    this.taxPercent,
     this.minimumStock = 0,
     this.manageStock = true,
     this.locationIds = const [],
@@ -300,6 +302,7 @@ class ProductDraft {
     this.brochureName,
   });
   final String name, nameEn, nameAr, unitId, sku, categoryId, taxId;
+  final double? taxPercent;
   final String brandId,
       subCategoryId,
       barcodeType,

@@ -3918,7 +3918,8 @@ class ScannedProductDialog extends StatefulWidget {
 
 class _ScannedProductDialogState extends State<ScannedProductDialog> {
   final _form = GlobalKey<FormState>();
-  String _name = '', _price = '', _stock = '', _tax = '';
+  String _name = '', _price = '', _stock = '';
+  String? _tax;
   late String _unit = widget.units.length == 1 ? widget.units.single.id : '';
   String? _error;
   bool _saving = false;
@@ -3938,7 +3939,8 @@ class _ScannedProductDialogState extends State<ScannedProductDialog> {
         name: _name.trim(),
         sku: widget.barcode,
         unitId: _unit,
-        taxId: _tax,
+        taxId: _tax ?? '',
+        taxPercent: rate,
         purchasePrice: 0,
         sellingPrice: (price / (1 + rate / 100)).round(),
         sellingPriceIncTax: price,
@@ -4005,13 +4007,26 @@ class _ScannedProductDialogState extends State<ScannedProductDialog> {
               DropdownButtonFormField<String>(
                 initialValue: _tax,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Tax'),
+                decoration: InputDecoration(
+                  labelText: context.isArabic ? 'ضريبة القيمة المضافة' : 'VAT / Tax',
+                  helperText: widget.taxes.isEmpty
+                      ? (context.isArabic ? 'لا توجد نسب ضريبية متاحة' : 'No tax rates available')
+                      : null,
+                ),
                 items: [
-                  const DropdownMenuItem(value: '', child: Text('No tax')),
+                  DropdownMenuItem(value: '', child: Text(context.isArabic ? 'بدون ضريبة' : 'No tax')),
                   for (final tax in widget.taxes.where((tax) => tax.id.isNotEmpty))
-                    DropdownMenuItem(value: tax.id, child: Text(tax.name)),
+                    DropdownMenuItem(
+                      value: tax.id,
+                      child: Text(tax.value == null || tax.name.contains('%')
+                          ? tax.name
+                          : '${tax.name} (${tax.value!.toStringAsFixed(tax.value! % 1 == 0 ? 0 : 2)}%)'),
+                    ),
                 ],
-                onChanged: _saving ? null : (value) => _tax = value ?? '',
+                onChanged: _saving ? null : (value) => _tax = value,
+                validator: (value) => value == null
+                    ? (context.isArabic ? 'اختر الضريبة أو بدون ضريبة' : 'Select a tax rate or No tax')
+                    : null,
               ),
               const SizedBox(height: 12),
               TextFormField(

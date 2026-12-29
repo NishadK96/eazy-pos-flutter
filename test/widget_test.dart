@@ -330,6 +330,11 @@ void main() {
     await tester.enterText(fields.at(0), 'Tea');
     await tester.enterText(fields.at(1), '4');
     await tester.enterText(fields.at(2), '5');
+    expect(find.text('No tax rates available'), findsOneWidget);
+    await tester.tap(find.text('VAT / Tax'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No tax').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Save product'));
     await tester.pumpAndSettle();
     await scan();

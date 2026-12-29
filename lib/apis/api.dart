@@ -886,7 +886,12 @@ class Api {
     final variation = variations is List
         ? _map(variations.firstOrNull)
         : const <String, dynamic>{};
+    final tax = _map(data['product_tax']);
+    final useDraftTax = draft.taxId.isNotEmpty &&
+        (product.taxId.isEmpty || product.taxId == draft.taxId);
     return product.copyWith(
+      taxId: useDraftTax ? draft.taxId : null,
+      taxPercent: useDraftTax && tax['amount'] == null ? draft.taxPercent : null,
       sku: product.sku.trim().isEmpty ? draft.sku.trim() : null,
       name: product.name.trim().isEmpty ? draft.name : null,
       sellingPrice: variation['sell_price_inc_tax'] == null
