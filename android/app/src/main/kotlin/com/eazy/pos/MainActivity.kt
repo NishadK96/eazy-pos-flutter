@@ -149,6 +149,17 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "listPairedPrinters" -> listPairedPrinters(result)
+                    "rescanDirectPrinters" -> listPairedPrinters(result, requestBluetoothPermission = false)
+                    "usbDiscoveryStatus" -> {
+                        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+                        val devices = manager.deviceList.values
+                        result.success(when {
+                            !packageManager.hasSystemFeature(PackageManager.FEATURE_USB_HOST) -> "unsupported"
+                            devices.isEmpty() -> "empty"
+                            devices.any { printerEndpoint(it) != null } -> "connected"
+                            else -> "no_endpoint"
+                        })
+                    }
                     "usbPrinterConnected" -> {
                         val address = call.argument<String>("address").orEmpty()
                         result.success(findUsbPrinter(address, usbPrinterDevices()) != null)
@@ -190,8 +201,23 @@ class MainActivity : FlutterActivity() {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
-    private fun listPairedPrinters(result: MethodChannel.Result) {
+    private fun listPairedPrinters(
+        result: MethodChannel.Result,
+        requestBluetoothPermission: Boolean = true,
+    ) {
+        val usb = usbPrinterDevices().map { device ->
+            mapOf(
+                "transport" to "usb",
+                "name" to usbPrinterName(device),
+                // Android's deviceId changes after reconnect. Keep the hardware IDs.
+                "address" to usbPrinterAddress(device),
+            )
+        }
         if (!hasConnectPermission()) {
+            if (usb.isNotEmpty() || !requestBluetoothPermission || pendingListResult != null) {
+                result.success(usb)
+                return
+            }
             pendingListResult = result
             requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), connectPermissionRequest)
             return
@@ -199,7 +225,7 @@ class MainActivity : FlutterActivity() {
         try {
             val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
             if (adapter == null || !adapter.isEnabled) {
-                result.error("BLUETOOTH_OFF", "Turn on Bluetooth on this tablet.", null)
+                result.success(usb)
                 return
             }
             val bluetooth = adapter.bondedDevices
@@ -211,18 +237,9 @@ class MainActivity : FlutterActivity() {
                         "address" to device.address,
                     )
                 }
-            val usb = usbPrinterDevices().map { device ->
-                mapOf(
-                    "transport" to "usb",
-                    "name" to usbPrinterName(device),
-                    // Android's deviceId is temporary and changes after a USB
-                    // reconnect. Persist hardware IDs so saved routes survive.
-                    "address" to usbPrinterAddress(device),
-                )
-            }
             result.success(usb + bluetooth)
         } catch (error: SecurityException) {
-            result.error("BLUETOOTH_PERMISSION", "Allow Nearby devices for Eazy POS.", null)
+            result.success(usb)
         }
     }
 
@@ -543,10 +560,6 @@ class MainActivity : FlutterActivity() {
         if (requestCode != connectPermissionRequest) return
         val result = pendingListResult ?: return
         pendingListResult = null
-        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            listPairedPrinters(result)
-        } else {
-            result.error("BLUETOOTH_PERMISSION", "Allow Nearby devices to find paired printers.", null)
-        }
+        listPairedPrinters(result, requestBluetoothPermission = false)
     }
 }

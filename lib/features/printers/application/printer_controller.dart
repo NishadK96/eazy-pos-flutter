@@ -196,14 +196,22 @@ class PrinterController extends Notifier<PrinterState> {
         ));
       }
       try {
-        printers.insertAll(
-          0,
-          await AndroidBluetoothPrinter.availablePrinters(),
-        );
+        var direct = await AndroidBluetoothPrinter.availablePrinters();
+        if (direct.isEmpty && printers.isEmpty) {
+          // Allow a newly attached USB device to finish enumeration.
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          if (!ref.mounted) return;
+          direct = await AndroidBluetoothPrinter.availablePrinters(rescan: true);
+          if (direct.isEmpty) {
+            message = await AndroidBluetoothPrinter.usbDiscoveryMessage();
+          }
+        }
+        printers.insertAll(0, direct);
       } catch (error) {
         message =
             'Direct printers unavailable: $error. Connect the USB printer or pair a Bluetooth printer, allow the requested Android permissions, then scan again.';
       }
+      if (!ref.mounted) return;
       printers.add(
         const Printer(
           url: 'system-print-dialog',

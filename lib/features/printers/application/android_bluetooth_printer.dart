@@ -92,10 +92,10 @@ class AndroidBluetoothPrinter {
   static Future<bool> openSunmiDrawer() async =>
       supported && await _channel.invokeMethod<bool>('openSunmiDrawer') == true;
 
-  static Future<List<Printer>> availablePrinters() async {
+  static Future<List<Printer>> availablePrinters({bool rescan = false}) async {
     if (!supported) return const [];
     final devices = await _channel.invokeListMethod<Map<Object?, Object?>>(
-      'listPairedPrinters',
+      rescan ? 'rescanDirectPrinters' : 'listPairedPrinters',
     );
     return [
       for (final device in devices ?? const <Map<Object?, Object?>>[])
@@ -119,6 +119,17 @@ class AndroidBluetoothPrinter {
   }
 
   static Future<List<Printer>> pairedPrinters() => availablePrinters();
+
+  static Future<String> usbDiscoveryMessage() async {
+    final status = await _channel.invokeMethod<String>('usbDiscoveryStatus');
+    return switch (status) {
+      'unsupported' => 'This tablet does not report USB host support.',
+      'empty' => 'Android detects no USB device. Check printer power, the USB data cable and the OTG adapter, then scan again.',
+      'no_endpoint' => 'Android detects USB devices but none has a writable printer connection. Check the printer’s USB mode and scan again.',
+      'connected' => 'A USB printer just connected. Scan again to select it.',
+      _ => 'No direct printer found. Connect a USB printer or pair a Bluetooth printer, then scan again.',
+    };
+  }
 
   static Future<bool> printPdf(
     Printer printer,

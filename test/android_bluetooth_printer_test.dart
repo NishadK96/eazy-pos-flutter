@@ -1,9 +1,37 @@
 import 'dart:async';
 import 'package:eazy_pos/features/printers/application/android_bluetooth_printer.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('USB discovery accepts a printer without Bluetooth and explains empty scans', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    const channel = MethodChannel('com.eazy.pos/bluetooth_printer');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    var status = 'empty';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'usbDiscoveryStatus') return status;
+      if (call.method == 'rescanDirectPrinters') {
+        return [{'transport': 'usb', 'address': '123:456', 'name': 'EZ-P005'}];
+      }
+      return [];
+    });
+    expect(await AndroidBluetoothPrinter.availablePrinters(), isEmpty);
+    expect(await AndroidBluetoothPrinter.usbDiscoveryMessage(), contains('no USB device'));
+    status = 'no_endpoint';
+    expect(await AndroidBluetoothPrinter.usbDiscoveryMessage(), contains('writable'));
+    final printers = await AndroidBluetoothPrinter.availablePrinters(rescan: true);
+    expect(printers.single.url, 'usb://123:456');
+    expect(printers.single.name, 'EZ-P005');
+  });
+
   test('late SUNMI completion cannot trigger a second submission', () async {
     final guard = SunmiSubmissionGuard();
     final pending = Completer<bool?>();
