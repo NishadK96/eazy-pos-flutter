@@ -590,8 +590,7 @@ class _SyncWorkspaceState extends ConsumerState<_SyncWorkspace> {
             onPressed: blocked || localSession
                 ? null
                 : () => _run('refresh', () async {
-                    ref.invalidate(backendControllerProvider);
-                    await ref.read(backendControllerProvider.future);
+                    await ref.read(backendControllerProvider.notifier).refreshBusinessData();
                   }),
             icon: _icon('refresh', Icons.refresh_rounded),
             label: const Text('Refresh business data'),

@@ -60,8 +60,18 @@ class BackendController extends AsyncNotifier<void> {
     }
   }
 
+  bool _forceCatalogRefresh = false;
+
+  Future<void> refreshBusinessData() async {
+    _forceCatalogRefresh = true;
+    ref.invalidateSelf();
+    await future;
+  }
+
   @override
   Future<void> build() async {
+    final forceRefresh = _forceCatalogRefresh;
+    _forceCatalogRefresh = false;
     final generation = ++_insightsGeneration;
     _productsCreatedDuringRefresh.clear();
     final background =
@@ -159,20 +169,19 @@ class BackendController extends AsyncNotifier<void> {
         taxes: snapshot.taxes,
         brands: snapshot.brands,
       );
-      if (background &&
-          (cachedAt == null ||
-              DateTime.now().difference(cachedAt) >=
-                  const Duration(minutes: 5))) {
+      bool fresh(DateTime? saved) {
+        if (forceRefresh || saved == null) return false;
+        final age = DateTime.now().difference(saved);
+        return !age.isNegative && age < const Duration(hours: 24);
+      }
+      if (background && (!fresh(cachedAt) || !fresh(productsSavedAt))) {
         _startWindowsCatalog(
           generation,
           prefs,
           cacheKey,
           hasCachedProducts: cachedProducts?.isNotEmpty == true &&
               snapshot.products.isNotEmpty,
-          recentProductRows: productsSavedAt != null &&
-                  DateTime.now().difference(productsSavedAt) < const Duration(minutes: 5)
-              ? savedProductRows
-              : null,
+          recentProductRows: fresh(productsSavedAt) ? savedProductRows : null,
           cachedProducts: cachedProducts ?? const [],
           savedCustomerRows: savedCustomerRows ?? const [],
           customersSavedAt: cachedAt,
@@ -181,8 +190,8 @@ class BackendController extends AsyncNotifier<void> {
       } else if (prefs != null && cacheKey != null) {
         if (rows.length == 2) {
           unawaited(_persistCatalog(prefs, cacheKey, rows));
-        } else if (cachedAt == null ||
-            DateTime.now().difference(cachedAt) >= const Duration(minutes: 5)) {
+        } else if (!background && (cachedAt == null ||
+            DateTime.now().difference(cachedAt) >= const Duration(minutes: 5))) {
           unawaited(_refreshCatalog(token, generation, prefs, cacheKey));
         }
       }
