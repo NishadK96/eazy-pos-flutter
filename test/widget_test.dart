@@ -12,6 +12,7 @@ import 'package:eazy_pos/features/auth/auth_controller.dart';
 import 'package:eazy_pos/features/auth/account_menu.dart';
 import 'package:eazy_pos/features/backend/presentation/backend_controller.dart';
 import 'package:eazy_pos/features/cash_register/presentation/cash_register_controller.dart';
+import 'package:eazy_pos/features/cash_register/domain/cash_register_entities.dart';
 import 'package:eazy_pos/features/home/module_screens.dart';
 import 'package:eazy_pos/features/pos/pos_screen.dart';
 import 'package:eazy_pos/features/settings/application/pos_operating_mode_controller.dart';
@@ -300,6 +301,67 @@ void main() {
     await tester.pump();
 
     expect(search.focusNode?.hasFocus, isTrue);
+  });
+
+  testWidgets('quick add immediately resolves the next scan without a second lookup', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final backend = _QuickAddBackend();
+    final container = ProviderContainer(overrides: [
+      backendControllerProvider.overrideWith(() => backend),
+      cashRegisterControllerProvider.overrideWith(_QuickAddRegister.new),
+    ]);
+    addTearDown(container.dispose);
+    container.read(appStoreProvider.notifier).addUnit(const LookupOption(id: '1', name: 'Pieces'));
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container, child: const _PosTestApp(),
+    ));
+    await tester.pumpAndSettle();
+    final barcode = find.widgetWithText(TextField, 'Barcode');
+    Future<void> scan() async {
+      await tester.enterText(barcode, '00123');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+    }
+    await scan();
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'Tea');
+    await tester.enterText(fields.at(1), '4');
+    await tester.enterText(fields.at(2), '5');
+    await tester.tap(find.text('Save product'));
+    await tester.pumpAndSettle();
+    await scan();
+    expect(find.byType(ScannedProductDialog), findsNothing);
+    expect(backend.lookups, 1);
+    expect(container.read(appStoreProvider).cart.single.quantity, 2);
+    container.read(appStoreProvider.notifier).upsertProduct(
+      const Product(
+        id: '9', name: 'Chips', sku: '6281036125705', barcode: '6281036125705',
+        categoryId: '', purchasePrice: 0, sellingPrice: 500, stock: 5,
+        minimumStock: 0, variationId: '12',
+      ),
+    );
+    await tester.enterText(barcode, '281036125705');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.byType(ScannedProductDialog), findsNothing);
+    expect(find.text('Incomplete barcode. Scan the product again.'), findsOneWidget);
+    expect(container.read(appStoreProvider).cart.single.quantity, 2);
+    container.read(appStoreProvider.notifier).upsertProduct(
+      const Product(
+        id: '10', name: 'Drink', sku: '0012000057397', barcode: '0012000057397',
+        categoryId: '', purchasePrice: 0, sellingPrice: 200, stock: 5,
+        minimumStock: 0, variationId: '13',
+      ),
+    );
+    await tester.enterText(barcode, '012000057397');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.byType(ScannedProductDialog), findsNothing);
+    expect(container.read(appStoreProvider).cart.last.product.id, '10');
+    expect(backend.lookups, 2);
   });
 
   testWidgets('F2 works from the barcode field and keeps scanner input separate', (tester) async {
@@ -1234,6 +1296,31 @@ class _ReadyBackendController extends BackendController {
 class _RetailSearchBackend extends _ReadyBackendController {
   @override
   Future<List<Product>> lookupProducts(String query, {bool skuOnly = false}) async => [];
+}
+
+class _QuickAddRegister extends CashRegisterController {
+  @override
+  Future<CashRegister?> build() async => CashRegister(
+    id: '1', locationId: '1', status: 'open', createdAt: DateTime(2026),
+    transactions: const [],
+  );
+}
+
+class _QuickAddBackend extends _ReadyBackendController {
+  int lookups = 0;
+  @override
+  Future<List<Product>> lookupProducts(String query, {bool skuOnly = false}) async {
+    lookups++;
+    return [];
+  }
+
+  @override
+  Future<Product> createProduct(ProductDraft draft, {
+    bool quick = false, bool reloadCatalog = true,
+  }) async => const Product(
+    id: '8', name: 'Tea', sku: '', barcode: '', categoryId: '',
+    purchasePrice: 0, sellingPrice: 400, stock: 5, minimumStock: 0, variationId: '11',
+  );
 }
 
 class _NoRegisterController extends CashRegisterController {

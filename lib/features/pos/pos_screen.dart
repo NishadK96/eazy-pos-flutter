@@ -2154,6 +2154,29 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   final _productsByBarcode = <String, Product>{};
   bool _resolvingBarcode = false;
 
+  int? _upcPrefix(String code) {
+    if (!RegExp(r'^\d{12}$').hasMatch(code)) return null;
+    var sum = 0;
+    for (var i = 0; i < code.length; i++) {
+      sum += (code.codeUnitAt(i) - 48) * (i.isEven ? 3 : 1);
+    }
+    return (10 - sum % 10) % 10;
+  }
+
+  String? _equivalentBarcode(String code) {
+    if (_upcPrefix(code) == 0) return '0$code';
+    if (code.length == 13 && code.startsWith('0') &&
+        _upcPrefix(code.substring(1)) == 0) {
+      return code.substring(1);
+    }
+    return null;
+  }
+
+  bool _looksTruncated(String code) {
+    final prefix = _upcPrefix(code);
+    return prefix != null && prefix != 0 && _productsByBarcode.containsKey('$prefix$code');
+  }
+
   Future<void> _addFromBarcode(AppState state) async {
     final scanned = _barcodeController.text.trim();
     final barcode = scanned.toLowerCase();
@@ -2170,7 +2193,13 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         }
       }
     }
-    var product = _productsByBarcode[barcode];
+    final alternate = _equivalentBarcode(barcode);
+    var product = _productsByBarcode[barcode] ?? _productsByBarcode[alternate];
+    if (product != null && product.variationId.isEmpty) {
+      // A successful quick save can precede ERP's publication of its variation.
+      // Keep the SKU reserved until the sellable record becomes available.
+      product = null;
+    }
     if (product == null) {
       if (_resolvingBarcode) return;
       if (ref.read(offlinePosControllerProvider).asData?.value.offlineCheckout == true ||
@@ -2182,12 +2211,18 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       }
       _resolvingBarcode = true;
       try {
-        final results = await ref
-            .read(backendControllerProvider.notifier)
-            .lookupProducts(scanned, skuOnly: true);
-        final existing = results.where((item) =>
-            item.sku.toLowerCase() == barcode ||
-            item.barcode.toLowerCase() == barcode).firstOrNull;
+        final backend = ref.read(backendControllerProvider.notifier);
+        Future<Product?> lookup(String code) async {
+          final results = await backend.lookupProducts(code, skuOnly: true);
+          return results.where((item) =>
+              item.sku.trim().toLowerCase() == code.toLowerCase() ||
+              item.barcode.trim().toLowerCase() == code.toLowerCase()).firstOrNull;
+        }
+        var existing = await lookup(scanned);
+        if (existing == null && alternate != null && mounted &&
+            _barcodeController.text.trim() == scanned) {
+          existing = await lookup(alternate);
+        }
         if (!mounted || _barcodeController.text.trim() != scanned ||
             ModalRoute.of(context)?.isCurrent != true) return;
         if (existing != null && !existing.active) {
@@ -2196,9 +2231,27 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           );
           return;
         }
+        final codes = {barcode, ?alternate};
+        final saved = ref.read(appStoreProvider).products.where((item) =>
+            codes.contains(item.sku.trim().toLowerCase()) ||
+            codes.contains(item.barcode.trim().toLowerCase())).firstOrNull;
         if (existing != null) {
           ref.read(appStoreProvider.notifier).upsertProduct(existing);
           product = existing;
+        } else if (saved != null && saved.active && saved.variationId.isNotEmpty) {
+          product = saved;
+        } else if (saved != null) {
+          _showPendingScannedProduct();
+          return;
+        } else if (_looksTruncated(barcode)) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(context.isArabic
+                ? 'الباركود غير مكتمل. امسح المنتج مرة أخرى.'
+                : 'Incomplete barcode. Scan the product again.'),
+          ));
+          _barcodeController.clear();
+          _barcodeFocus.requestFocus();
+          return;
         } else {
           product = await _quickAddScannedProduct(scanned);
         }
@@ -2223,6 +2276,16 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       _barcodeFocus.requestFocus();
       return;
     }
+    if (product.id.isEmpty || product.variationId.isEmpty) {
+      _showPendingScannedProduct();
+      return;
+    }
+    if (!_canSell(product)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('Out of stock'))),
+      );
+      return;
+    }
     final windows = defaultTargetPlatform == TargetPlatform.windows;
     if (windows && ModalRoute.of(context)?.isCurrent != true) return;
     await _addProduct(product, focusSearch: !windows);
@@ -2231,6 +2294,13 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     if (!windows && defaultTargetPlatform != TargetPlatform.android) {
       _barcodeFocus.requestFocus();
     }
+  }
+
+  void _showPendingScannedProduct() {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('Product saved. Waiting for EazyERP to make it available for sale. Scan again shortly.'),
+    ));
+    _barcodeFocus.requestFocus();
   }
 
   Future<Product?> _quickAddScannedProduct(String barcode) {
@@ -2250,7 +2320,15 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         barcode: barcode,
         units: state.units,
         taxes: state.taxes,
-        save: (draft) => backend.createProduct(draft, quick: true, reloadCatalog: false),
+        save: (draft) async {
+          final saved = await backend.createProduct(draft, quick: true, reloadCatalog: false);
+          if (!mounted) return saved;
+          final product = saved.sku.trim().isEmpty ? saved.copyWith(sku: barcode) : saved;
+          if (!identical(saved, product)) {
+            ref.read(appStoreProvider.notifier).upsertProduct(product);
+          }
+          return product;
+        },
         location: location,
       ),
     );

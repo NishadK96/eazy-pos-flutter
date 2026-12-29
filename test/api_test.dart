@@ -2124,6 +2124,26 @@ void main() {
     expect(sale['pay_term_type'], 'days');
   });
 
+  test('quick product saves retain the barcode when ERP returns only variation IDs', () async {
+    final api = Api(client: MockClient((request) async => http.Response(
+      '{"data":{"id":8,"product_variations":[{"variations":[{"id":11}]}]}}',
+      201,
+    )));
+    final product = await api.createProduct(
+      accessToken: 'token',
+      quick: true,
+      draft: const ProductDraft(
+        name: 'Tea', sku: '00123', unitId: '1', purchasePrice: 0,
+        sellingPrice: 400, openingStock: 5, locationIds: ['1'],
+      ),
+    );
+    expect(product.sku, '00123');
+    expect(product.barcode, '00123');
+    expect(product.variationId, '11');
+    expect(product.sellingPrice, 400);
+    expect(product.stock, 5);
+  });
+
   test('standard and quick product creation use their API contracts', () async {
     final seen = <Uri>[];
     final api = Api(

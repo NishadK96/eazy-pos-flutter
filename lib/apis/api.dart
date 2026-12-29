@@ -873,9 +873,28 @@ class Api {
           '${(draft.purchasePrice ?? draft.purchasePriceIncTax ?? 0) / 100}';
     }
     _attachImage(request, draft);
-    return _productFromWriteResponse(
-      await _sendMultipart(request),
-      'create product',
+    final response = await _sendMultipart(request);
+    final product = _productFromWriteResponse(response, 'create product');
+    if (!quick || draft.sku.trim().isEmpty) return product;
+
+    // Quick-create responses may omit the submitted SKU or the location
+    // stock rows. Keep explicit ERP values, including an explicit zero.
+    final data = _map(response['data']);
+    final groups = data['product_variations'];
+    final group = groups is List ? _map(groups.firstOrNull) : const <String, dynamic>{};
+    final variations = group['variations'];
+    final variation = variations is List
+        ? _map(variations.firstOrNull)
+        : const <String, dynamic>{};
+    return product.copyWith(
+      sku: product.sku.trim().isEmpty ? draft.sku.trim() : null,
+      name: product.name.trim().isEmpty ? draft.name : null,
+      sellingPrice: variation['sell_price_inc_tax'] == null
+          ? draft.sellingPriceIncTax ?? draft.sellingPrice
+          : null,
+      stock: variation['variation_location_details'] == null && draft.openingStock > 0
+          ? draft.openingStock.toDouble()
+          : null,
     );
   }
 
