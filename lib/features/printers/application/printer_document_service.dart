@@ -1715,7 +1715,7 @@ class PrinterDocumentService {
               for (final modifier in item.modifiers)
                 _ticketLine(
                   modifier.productName,
-                  '+${_quantity(modifier.quantity)}',
+                  modifier.quantity == 1 ? '' : '+${_quantity(modifier.quantity)}',
                   arabic: ticketArabic,
                 ),
               if (item.note?.trim().isNotEmpty == true)
