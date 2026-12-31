@@ -201,11 +201,20 @@ void main() {
     const product = Product(id:'88',variationId:'91',name:'Coffee',sku:'coffee',
         barcode:'',categoryId:'',purchasePrice:0,sellingPrice:100,stock:1,minimumStock:0);
     var tickets = 0;
+    final stages = <String>[];
     final sale = await ctrl.queueKitchenOrder(
       locationId:'1',customer:const Customer(id:'1',name:'Walk-in',phone:''),
       lines:[CartLine(product:product)],clientTransactionId:'other-local',
       saleNote:'Takeaway',status:'final',paymentMethod:'cash',
-      localKotOwner: ('7','3'),onLocalKotReserved: () {tickets++;});
+      onSaveTiming: stages.add,
+      onPrepareLocalKot: (sale) => stages.add('render ${sale.offlinePrintRef}'),
+      localKotOwner: ('7','3'),onLocalKotReserved: () {
+        stages.add('reserved');
+        tickets++;
+      });
+    expect(stages, containsAllInOrder([
+      'queue write start', 'render 1-000001', 'queue durable', 'reserved',
+    ]));
     expect(tickets,1);
     expect(sale.offlinePrintRef,'1-000001');
     final restarted = _container(api);

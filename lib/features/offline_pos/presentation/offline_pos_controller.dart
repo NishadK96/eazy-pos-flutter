@@ -328,6 +328,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     String? cashRegisterId,
     bool printKitchenTicketOnSync = true,
     void Function()? onLocalKotReserved,
+    void Function(Sale sale)? onPrepareLocalKot,
     (String, String)? localKotOwner,
     void Function(String)? onSaveTiming,
   }) async {
@@ -521,6 +522,7 @@ class OfflinePosController extends AsyncNotifier<OfflinePosState> {
     }
     final updated = current.copyWith(queue: queue);
     onSaveTiming?.call('queue write start');
+    if (localKot) onPrepareLocalKot?.call(sale);
     await _storage.saveQueue([record], context: context);
     onSaveTiming?.call('queue durable');
     _requireAccount(context);

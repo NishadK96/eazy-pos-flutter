@@ -630,12 +630,31 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       tickets.addAll(cache.plan(routes, lines, ref.read(printerControllerProvider).kitchenPrinter));
     }
     var reserved = false;
+    Future<Uint8List> renderTicket(OfflineTicket ticket, Sale sale) =>
+        PrinterDocumentService.kitchenTicket(
+          ticket.job(sale),
+          offlineMetadata: [
+            sale.createdAt.toLocal().toString().substring(0, 16),
+            if (sale.tableId.isNotEmpty) 'Table ID ${sale.tableId}',
+            sale.saleNote,
+          ].join('\n'),
+        );
+    Future<Uint8List?>? prepared;
+    final prepareFirst = tickets.isNotEmpty &&
+        tickets.first.printer.url == AndroidBluetoothPrinter.sunmiUrl;
     final sale = await ref
         .read(offlinePosControllerProvider.notifier)
         .queueKitchenOrder(
           onSaveTiming: onSaveTiming,
           localKotOwner: owner == null ? null : (owner.businessId, owner.userId),
           onLocalKotReserved: tickets.isEmpty ? null : () => reserved = true,
+          onPrepareLocalKot: !prepareFirst ? null : (sale) {
+            // Rendering is speculative. Only the durable reservation below
+            // authorizes submission. A failed preview can be rendered again.
+            onSaveTiming?.call('KOT render alongside save');
+            prepared = Future.sync(() => renderTicket(tickets.first, sale))
+                .then<Uint8List?>((bytes) => bytes, onError: (Object _) => null);
+          },
           locationId: locationId,
           customer: customer,
           lines: lines,
@@ -661,14 +680,9 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           final steps = <String>[];
           void mark(String stage) => steps.add('${kotWatch.elapsedMilliseconds}ms $stage');
           mark('KOT start');
-          final bytes = await PrinterDocumentService.kitchenTicket(
-            job,
-            offlineMetadata: [
-              sale.createdAt.toLocal().toString().substring(0, 16),
-              if (sale.tableId.isNotEmpty) 'Table ID ${sale.tableId}',
-              sale.saleNote,
-            ].join('\n'),
-          );
+          final pending = prepared;
+          prepared = null;
+          final bytes = (await pending) ?? await renderTicket(ticket, sale);
           mark('KOT rendered');
           final accepted = await PrinterDocumentService.printPdfBytes(
             onTiming: mark,
