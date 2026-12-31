@@ -1,5 +1,24 @@
 package com.eazy.pos
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+internal class SunmiPrintConfirmation {
+    private val completed = CountDownLatch(1)
+    private val result = AtomicReference<Boolean>()
+
+    fun finish(success: Boolean) {
+        if (result.compareAndSet(null, success)) completed.countDown()
+    }
+
+    fun await(timeoutMs: Long = 10000) {
+        check(completed.await(timeoutMs, TimeUnit.MILLISECONDS) && result.get() == true) {
+            "SUNMI did not confirm printing. Check the paper before reprinting."
+        }
+    }
+}
+
 class SunmiNotReady(val status: Int) : IllegalStateException(
     when (status) {
         4 -> "No paper detected. Reseat the roll with paper extending past the lid."

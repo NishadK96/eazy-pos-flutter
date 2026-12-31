@@ -1,6 +1,15 @@
 package com.eazy.pos
 
 fun main() {
+    val confirmed = SunmiPrintConfirmation()
+    confirmed.finish(true)
+    confirmed.finish(false)
+    confirmed.await(0)
+    val failed = SunmiPrintConfirmation()
+    failed.finish(false)
+    failed.finish(true)
+    check(runCatching { failed.await(0) }.isFailure)
+    check(runCatching { SunmiPrintConfirmation().await(0) }.isFailure)
     var sends = 0
     val recovery = listOf(6, 4, 2, 1).iterator()
     submitWhenReady(recovery::next, {}) { sends++ }

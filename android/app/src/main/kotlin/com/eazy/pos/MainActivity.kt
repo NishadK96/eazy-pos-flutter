@@ -23,6 +23,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import com.sunmi.peripheral.printer.InnerPrinterCallback
 import com.sunmi.peripheral.printer.InnerPrinterManager
+import com.sunmi.peripheral.printer.InnerResultCallback
 import com.sunmi.peripheral.printer.SunmiPrinterService
 import java.util.UUID
 
@@ -260,6 +261,36 @@ class MainActivity : FlutterActivity() {
         }.start()
     }
 
+    private fun printSunmiTransaction(service: SunmiPrinterService, bytes: ByteArray) {
+        val confirmation = SunmiPrintConfirmation()
+        val callback = object : InnerResultCallback() {
+            // A successful command only means the service accepted it.
+            override fun onRunResult(success: Boolean) {
+                if (!success) confirmation.finish(false)
+            }
+
+            override fun onReturnString(value: String?) = Unit
+
+            override fun onRaiseException(code: Int, message: String?) {
+                confirmation.finish(false)
+            }
+
+            override fun onPrintResult(code: Int, message: String?) {
+                confirmation.finish(code == 0)
+            }
+        }
+        service.enterPrinterBuffer(true)
+        try {
+            service.sendRAWData(bytes, callback)
+        } catch (error: Exception) {
+            // Discard only an uncommitted buffer. Never repeat an uncertain commit.
+            runCatching { service.exitPrinterBuffer(false) }
+            throw error
+        }
+        service.exitPrinterBufferWithCallback(true, callback)
+        confirmation.await()
+    }
+
     private fun printBytes(call: MethodCall, result: MethodChannel.Result) {
         val transport = call.argument<String>("transport") ?: "bluetooth"
         if (transport == "sunmi") {
@@ -280,7 +311,7 @@ class MainActivity : FlutterActivity() {
                             } catch (_: UnsupportedOperationException) {
                                 0
                             }
-                        }) { service.sendRAWData(bytes, null) }
+                        }) { printSunmiTransaction(service, bytes) }
                         // Model strings vary by firmware. Submit one cut after
                         // the feed, before another job can enter this lock.
                         try {
@@ -293,7 +324,9 @@ class MainActivity : FlutterActivity() {
                     runOnUiThread { result.success(true) }
                 } catch (error: Exception) {
                     val code = if (error is SunmiNotReady) "SUNMI_STATE_${error.status}" else "SUNMI_PRINT"
-                    runOnUiThread { result.error(code, error.message, null) }
+                    val message = if (error is SunmiNotReady) error.message else
+                        "SUNMI did not confirm printing. Check the paper before reprinting."
+                    runOnUiThread { result.error(code, message, null) }
                 }
             }.start()
             return
