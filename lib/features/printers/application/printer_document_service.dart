@@ -580,7 +580,16 @@ class PrinterDocumentService {
     PrinterSettings settings,
     PdfPageFormat requested, {
     bool arabic = false,
+    Uint8List? logo,
   }) async {
+    pw.MemoryImage? headerLogo;
+    if (logo != null && logo.isNotEmpty) {
+      try {
+        headerLogo = pw.MemoryImage(logo);
+      } catch (_) {
+        // Retain the business name if the cached image cannot be decoded.
+      }
+    }
     final profile = sale.customer.isBusiness
         ? 'billing-business'
         : 'billing-retail';
@@ -599,6 +608,15 @@ class PrinterDocumentService {
         build: (_) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [
+            if (headerLogo != null)
+              pw.Center(
+                child: pw.Image(
+                  headerLogo,
+                  width: format.width * .76,
+                  height: 30 * PdfPageFormat.mm,
+                  fit: pw.BoxFit.contain,
+                ),
+              ),
             if (template == PrinterTemplate.detailedTaxInvoice)
               pw.Container(
                 padding: const pw.EdgeInsets.all(10),

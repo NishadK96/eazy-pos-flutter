@@ -720,12 +720,20 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         return printedAny;
       }
     }
+    final destinations = [if (printer != null) printer, ...?printers];
+    final externalAndroid = AndroidBluetoothPrinter.supported &&
+        destinations.isNotEmpty &&
+        destinations.every((device) =>
+            AndroidBluetoothPrinter.handles(device) &&
+            device.url != AndroidBluetoothPrinter.sunmiUrl &&
+            !AndroidBluetoothPrinter.isInnerAlias(device));
     final file = await salePdf(
       sale: sale,
       businessName: businessName,
       settings: settings,
       arabic: arabic,
       onReceiptTiming: onReceiptTiming,
+      includeFallbackLogo: externalAndroid,
     );
     final profile = sale.customer.isBusiness
         ? 'billing-business'
@@ -793,6 +801,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     required String businessName,
     required PrinterSettings settings,
     bool arabic = false,
+    bool includeFallbackLogo = false,
     void Function(String)? onReceiptTiming,
   }) async {
     if (sale.serverId != null) {
@@ -810,11 +819,16 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     if (preferredId == billingFallbackSelection &&
         settings.templateFor(profile) != PrinterTemplate.erp) {
       final size = settings.paperSizes[profile] ?? '80mm';
+      final logo = includeFallbackLogo ? await _fallbackLogo(repository, locationId) : null;
+      if (includeFallbackLogo) {
+        onReceiptTiming?.call(logo == null ? 'fallback logo unavailable' : 'fallback logo cached');
+      }
       onReceiptTiming?.call('offline template=${settings.templateFor(profile)} paper=$size');
       return ErpInvoicePdf(
         bytes: await PrinterDocumentService.receipt(
           sale, businessName, settings, PrinterDocumentService.formatFor(size),
           arabic: arabic,
+          logo: logo,
         ),
         fileName: 'Receipt ${sale.invoiceNo}.pdf',
         paperWidthMm: switch (size) {'58mm' => 58, '80mm' => 80, _ => 210},
@@ -962,6 +976,32 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
   }
 
   final _verifiedProvisionalHashes = Expando<String>();
+
+  Future<Uint8List?> _fallbackLogo(
+    OfflineInvoiceLayoutRepository repository,
+    String locationId,
+  ) async {
+    try {
+      final businessId = _qrBusiness(locationId);
+      if (businessId == null || businessId.isEmpty || locationId.isEmpty) return null;
+      final bundle = await repository.load(locationId, 'pos');
+      if (bundle == null || bundle.locationId != locationId ||
+          bundle.documentType != 'pos' || _qrBusiness(locationId) != businessId) {
+        return null;
+      }
+      final business = bundle.manifest['business'];
+      if (business is! Map || business['id']?.toString() != businessId) return null;
+      final logo = bundle.assets['logo'];
+      if (logo == null || logo.isEmpty) return null;
+      if (usesAnasThermalProfile(bundle.manifest, currentBusinessId: businessId)) {
+        return await _anasLogo(sha256.convert(logo).toString(), logo);
+      }
+      return logo;
+    } catch (_) {
+      // An unavailable logo must not prevent an offline sale from printing.
+      return null;
+    }
+  }
 
   Future<Uint8List?> _renderProvisional(
     Sale sale, OfflineInvoiceLayoutBundle bundle, {

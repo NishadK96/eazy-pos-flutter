@@ -1,10 +1,15 @@
 import 'dart:convert';
+import 'package:flutter/services.dart';
+import 'package:pdf/pdf.dart';
+import 'package:eazy_pos/features/printers/application/printer_document_service.dart';
+import 'package:eazy_pos/features/printers/domain/printer_settings.dart';
 
 import 'package:eazy_pos/features/offline_pos/domain/provisional_receipt_qr.dart';
 import 'package:eazy_pos/shared/models/entities.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   final date = DateTime.utc(2026, 12, 16, 10);
   final sale = Sale(
     localId: 'offline-1',
@@ -19,6 +24,22 @@ void main() {
     discount: 0,
     syncStatus: SyncStatus.pending,
   );
+
+  test('offline billing fallback embeds a cached logo when available', () async {
+    const settings = PrinterSettings(templates: {
+      'billing-retail': PrinterTemplate.bilingualReceipt,
+    });
+    final data = await rootBundle.load('assets/branding/eazy_pos_icon.png');
+    Future<int> imageCount(Uint8List? logo) async {
+      final pdf = await PrinterDocumentService.receipt(
+        sale, 'Test', settings, PdfPageFormat.a4, logo: logo,
+      );
+      return RegExp(r'/Subtype\s*/Image\b').allMatches(latin1.decode(pdf)).length;
+    }
+    final plain = await imageCount(null);
+    expect(await imageCount(data.buffer.asUint8List()), greaterThan(plain));
+    expect(await imageCount(Uint8List.fromList([1, 2, 3])), plain);
+  });
 
   test('compacts the printed bill reference without dropping digits', () {
     const reference = 'OFF-K-1797526942082435';
