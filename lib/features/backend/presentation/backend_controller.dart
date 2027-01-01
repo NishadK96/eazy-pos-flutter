@@ -62,6 +62,13 @@ class BackendController extends AsyncNotifier<void> {
   }
 
   bool _forceCatalogRefresh = false;
+  final productSyncHistory = ValueNotifier<List<String>>(const []);
+  bool _startupRetry = false;
+
+  void retryStartup() {
+    _startupRetry = true;
+    ref.invalidateSelf();
+  }
 
   Future<void> refreshBusinessData() async {
     _forceCatalogRefresh = true;
@@ -73,8 +80,10 @@ class BackendController extends AsyncNotifier<void> {
   Future<void> build() async {
     final forceRefresh = _forceCatalogRefresh;
     _forceCatalogRefresh = false;
+    final startupRetry = _startupRetry;
+    _startupRetry = false;
     final generation = ++_insightsGeneration;
-    _productsCreatedDuringRefresh.clear();
+    _productsSavedDuringRefresh = null;
     final background =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
     if (background) {
@@ -115,6 +124,7 @@ class BackendController extends AsyncNotifier<void> {
       DateTime? productsSavedAt;
       List<Map<String, dynamic>>? savedProductRows;
       List<Map<String, dynamic>>? savedCustomerRows;
+      var cacheReadFailed = false;
       try {
         if (cacheKey != null) {
           prefs = await SharedPreferences.getInstance();
@@ -139,7 +149,7 @@ class BackendController extends AsyncNotifier<void> {
           }
         }
       } catch (_) {
-        // Unavailable or invalid storage falls back to a full catalog fetch.
+        cacheReadFailed = true;
       }
       if (!ref.mounted || generation != _insightsGeneration) return;
       final rows = <String, List<Map<String, dynamic>>>{};
@@ -176,10 +186,29 @@ class BackendController extends AsyncNotifier<void> {
         return !age.isNegative && age < const Duration(hours: 24);
       }
       if (background && (!fresh(cachedAt) || !fresh(productsSavedAt))) {
+        final trigger = forceRefresh
+            ? 'Manual refresh'
+            : startupRetry
+            ? 'Startup retry'
+            : generation == 1
+            ? 'Startup'
+            : 'Session reload';
+        final cacheReason = cacheKey == null
+            ? 'cache unavailable'
+            : cacheReadFailed
+            ? 'unreadable cache'
+            : savedProductRows == null
+            ? 'no cached products'
+            : productsSavedAt == null
+            ? 'missing cache date'
+            : productsSavedAt.isAfter(DateTime.now())
+            ? 'future cache date'
+            : 'cache expired';
         _startWindowsCatalog(
           generation,
           prefs,
           cacheKey,
+          reason: forceRefresh ? trigger : '$trigger: $cacheReason',
           hasCachedProducts: cachedProducts?.isNotEmpty == true &&
               snapshot.products.isNotEmpty,
           recentProductRows: fresh(productsSavedAt) ? savedProductRows : null,
@@ -222,6 +251,7 @@ class BackendController extends AsyncNotifier<void> {
     SharedPreferences? prefs,
     String? key, {
     required bool hasCachedProducts,
+    required String reason,
     required List<Map<String, dynamic>>? recentProductRows,
     required List<Product> cachedProducts,
     required List<Map<String, dynamic>> savedCustomerRows,
@@ -232,8 +262,10 @@ class BackendController extends AsyncNotifier<void> {
       if (active()) catalogStatus.value = (message: message, retry: retry);
     }
 
+    var productReason = reason;
     final download = CatalogDownload(active, (kind, count, total) {
-      report('Syncing $kind  $count${total == null ? "" : " / $total"}');
+      final suffix = kind == 'products' ? ' · $productReason' : '';
+      report('Syncing $kind  $count${total == null ? "" : " / $total"}$suffix');
     }, key: key);
     var busy = false;
     bool online() =>
@@ -246,16 +278,21 @@ class BackendController extends AsyncNotifier<void> {
       if (busy || !active()) return;
       busy = true;
       var step = 'products';
-      report(readyRows == null ? 'Syncing products…' : 'Syncing customers…');
+      report(readyRows == null ? 'Syncing products… · $productReason' : 'Syncing customers…');
       try {
         final api = ref.read(apiProvider);
         final token = await _token();
         download.check();
         final fetchedProducts = readyRows == null;
         if (fetchedProducts) {
+          _productsSavedDuringRefresh ??= {};
+          final store = ref.read(appStoreProvider);
+          final entry = '${DateTime.now().toUtc().toIso8601String()} | $productReason'
+              ' | products=${store.products.length} | cart lines=${store.cart.length}';
+          productSyncHistory.value = [entry, ...productSyncHistory.value.take(9)];
           final rows = await api.productCatalogRows(token, download: download);
           download.check();
-          report('Preparing products…');
+          report('Preparing products… · $productReason');
           products.clear();
           for (var i = 0; i < rows.length; i += 250) {
             products.addAll(
@@ -272,12 +309,16 @@ class BackendController extends AsyncNotifier<void> {
         }
         if (!published && online()) {
           final store = ref.read(appStoreProvider.notifier);
-          store.replaceOnlineProducts([
-            ...products,
-            for (final entry in _productsCreatedDuringRefresh.entries)
-              if (!products.any((product) => product.id == entry.key)) entry.value,
-          ]);
-          _productsCreatedDuringRefresh.clear();
+          final saved = _productsSavedDuringRefresh;
+          if (saved != null && saved.isNotEmpty) {
+            final merged = {for (final product in products) product.id: product};
+            merged.addAll(saved);
+            products
+              ..clear()
+              ..addAll(merged.values);
+          }
+          store.replaceOnlineProducts(products);
+          _productsSavedDuringRefresh = null;
           published = true;
         }
         if (fetchedProducts && prefs != null && key != null) {
@@ -348,6 +389,7 @@ class BackendController extends AsyncNotifier<void> {
             : error is ApiException && error.statusCode != null
             ? ' (HTTP ${error.statusCode})'
             : '';
+        if (step == 'products') productReason = 'Retry after failure ($reason)';
         if (step == 'products' && hasCachedProducts) {
           report(
             'Saved products are available. Could not refresh products$detail.',
@@ -1188,7 +1230,19 @@ class BackendController extends AsyncNotifier<void> {
       .read(backendRepositoryProvider)
       .saleReturns(accessToken: await _token());
 
-  final _productsCreatedDuringRefresh = <String, Product>{};
+  Map<String, Product>? _productsSavedDuringRefresh;
+
+  void _applySavedProducts(List<Product> products) {
+    final store = ref.read(appStoreProvider.notifier);
+    if (products.length == 1) {
+      store.upsertProduct(products.single);
+    } else if (products.isNotEmpty) {
+      store.upsertProducts(products);
+    }
+    for (final product in products) {
+      _productsSavedDuringRefresh?[product.id] = product;
+    }
+  }
 
   Future<Product> createProduct(
     ProductDraft draft, {
@@ -1203,12 +1257,9 @@ class BackendController extends AsyncNotifier<void> {
         quick: quick,
       ),
     );
-    ref.read(appStoreProvider.notifier).upsertProduct(product);
+    _applySavedProducts([product]);
     if (reloadCatalog) {
       ref.invalidateSelf();
-    } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows &&
-        catalogStatus.value?.retry == null && catalogStatus.value != null) {
-      _productsCreatedDuringRefresh[product.id] = product;
     }
     return product;
   }
@@ -1326,8 +1377,7 @@ class BackendController extends AsyncNotifier<void> {
         draft: draft,
       ),
     );
-    ref.read(appStoreProvider.notifier).upsertProduct(updated);
-    ref.invalidateSelf();
+    _applySavedProducts([updated]);
     return updated;
   }
 
@@ -1365,8 +1415,7 @@ class BackendController extends AsyncNotifier<void> {
           locationId: locationId,
           sellingPrice: sellingPrice,
         );
-    ref.read(appStoreProvider.notifier).upsertProducts(updated);
-    ref.invalidateSelf();
+    _applySavedProducts(updated);
     return updated;
   }
 
@@ -1378,8 +1427,7 @@ class BackendController extends AsyncNotifier<void> {
           bytes: bytes,
           fileName: fileName,
         );
-    ref.read(appStoreProvider.notifier).upsertProducts(imported);
-    ref.invalidateSelf();
+    _applySavedProducts(imported);
     return imported;
   }
 

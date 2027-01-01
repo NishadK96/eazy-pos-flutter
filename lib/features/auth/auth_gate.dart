@@ -41,7 +41,7 @@ class AuthGate extends ConsumerWidget {
                     const SizedBox(height: 16),
                     FilledButton.icon(
                       onPressed: () =>
-                          ref.invalidate(backendControllerProvider),
+                          ref.read(backendControllerProvider.notifier).retryStartup(),
                       icon: const Icon(Icons.refresh),
                       label: const Text('Retry'),
                     ),

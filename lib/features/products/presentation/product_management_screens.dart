@@ -2193,6 +2193,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
             .createProduct(
               draft,
               quick: widget.quick || mode == _SaveMode.openingStock,
+              reloadCatalog: false,
             );
       } else {
         await ref

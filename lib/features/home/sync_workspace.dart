@@ -596,6 +596,25 @@ class _SyncWorkspaceState extends ConsumerState<_SyncWorkspace> {
             label: const Text('Refresh business data'),
           ),
         ),
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows)
+          ValueListenableBuilder<List<String>>(
+            valueListenable: ref.watch(backendControllerProvider.notifier).productSyncHistory,
+            builder: (context, entries, _) => Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                onPressed: entries.isEmpty ? null : () async {
+                  await Clipboard.setData(ClipboardData(text: entries.join('\n')));
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Product sync diagnostics copied')),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.copy_outlined),
+                label: const Text('Copy product sync diagnostics'),
+              ),
+            ),
+          ),
       ],
     );
 
