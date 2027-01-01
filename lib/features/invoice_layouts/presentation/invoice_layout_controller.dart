@@ -733,7 +733,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       settings: settings,
       arabic: arabic,
       onReceiptTiming: onReceiptTiming,
-      includeFallbackLogo: externalAndroid,
+      preferCachedErpLayout: externalAndroid,
     );
     final profile = sale.customer.isBusiness
         ? 'billing-business'
@@ -801,7 +801,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
     required String businessName,
     required PrinterSettings settings,
     bool arabic = false,
-    bool includeFallbackLogo = false,
+    bool preferCachedErpLayout = false,
     void Function(String)? onReceiptTiming,
   }) async {
     if (sale.serverId != null) {
@@ -816,11 +816,22 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       'offline location=$locationId requested_layout=${preferredId ?? 'default'}',
     );
     final profile = sale.customer.isBusiness ? 'billing-business' : 'billing-retail';
-    if (preferredId == billingFallbackSelection &&
+    // The ERP dropdown displays Default when a saved billing fallback is active.
+    final cachedDefault = preferCachedErpLayout &&
+            preferredId == billingFallbackSelection
+        ? await _cachedBusinessLayout(repository, locationId)
+        : null;
+    final useCachedDefault = cachedDefault != null &&
+        (_isSupportedProvisional(cachedDefault.manifest['provisional_render']) ||
+            cachedDefault.rendererProfile.isNotEmpty);
+    if (useCachedDefault) {
+      onReceiptTiming?.call('offline default ERP layout preferred over billing fallback');
+    }
+    if (preferredId == billingFallbackSelection && !useCachedDefault &&
         settings.templateFor(profile) != PrinterTemplate.erp) {
       final size = settings.paperSizes[profile] ?? '80mm';
-      final logo = includeFallbackLogo ? await _fallbackLogo(repository, locationId) : null;
-      if (includeFallbackLogo) {
+      final logo = await _fallbackLogo(cachedDefault);
+      if (preferCachedErpLayout) {
         onReceiptTiming?.call(logo == null ? 'fallback logo unavailable' : 'fallback logo cached');
       }
       onReceiptTiming?.call('offline template=${settings.templateFor(profile)} paper=$size');
@@ -847,6 +858,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
         ? OfflineTemplateCatalog.bundle(locationId, documentType, presetId: preferredId!)
         : (_isSupportedProvisional(preferred?.manifest['provisional_render'])
             ? preferred : null) ??
+        (useCachedDefault ? cachedDefault : null) ??
         await repository.load(locationId, documentType) ??
         OfflineTemplateCatalog.bundle(locationId, documentType);
     onReceiptTiming?.call('QR start');
@@ -977,7 +989,7 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
 
   final _verifiedProvisionalHashes = Expando<String>();
 
-  Future<Uint8List?> _fallbackLogo(
+  Future<OfflineInvoiceLayoutBundle?> _cachedBusinessLayout(
     OfflineInvoiceLayoutRepository repository,
     String locationId,
   ) async {
@@ -991,9 +1003,18 @@ class InvoiceLayoutController extends AsyncNotifier<ErpInvoiceLayoutCatalog?> {
       }
       final business = bundle.manifest['business'];
       if (business is! Map || business['id']?.toString() != businessId) return null;
+      return bundle;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Uint8List?> _fallbackLogo(OfflineInvoiceLayoutBundle? bundle) async {
+    if (bundle == null) return null;
+    try {
       final logo = bundle.assets['logo'];
       if (logo == null || logo.isEmpty) return null;
-      if (usesAnasThermalProfile(bundle.manifest, currentBusinessId: businessId)) {
+      if (usesAnasThermalProfile(bundle.manifest, currentBusinessId: _qrBusiness(bundle.locationId))) {
         return await _anasLogo(sha256.convert(logo).toString(), logo);
       }
       return logo;
