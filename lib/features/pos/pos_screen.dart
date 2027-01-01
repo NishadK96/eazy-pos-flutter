@@ -8130,12 +8130,71 @@ class _CurrentOrder extends ConsumerWidget {
                             suffixText: 'SAR',
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        Text(
-                          '${context.tr('Quotation total')}: ${money(total)}',
-                        ),
-                        Text(
-                          '${context.tr('Balance after advance')}: ${money(total - (_quotationAdvanceMinor(advanceAmount.text) ?? 0).clamp(0, total))}',
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFCDE2DA)),
+                          ),
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      context.tr('Quotation total'),
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        color: AppColors.muted,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  RiyalAmount(
+                                    total,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.ink,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 5),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      context.tr('Balance after advance'),
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        color: AppColors.primaryDark,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  RiyalAmount(
+                                    total -
+                                        (_quotationAdvanceMinor(
+                                                  advanceAmount.text,
+                                                ) ??
+                                                0)
+                                            .clamp(0, total),
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w900,
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 12),
                         if (advanceAmount.text.trim().isNotEmpty &&
@@ -8317,93 +8376,178 @@ class _CurrentOrder extends ConsumerWidget {
               child: Text(context.tr('Cancel')),
             ),
             for (final printAfterSave in [false, true])
-              FilledButton.icon(
-                onPressed: () {
-                  final advance = _quotationAdvanceMinor(advanceAmount.text);
-                  bool invalidDate(TextEditingController controller) {
-                    final value = controller.text.trim();
-                    return value.isNotEmpty &&
-                        (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value) ||
-                            DateTime.tryParse(value) == null);
-                  }
+              if (printAfterSave)
+                FilledButton.icon(
+                  onPressed: () {
+                    final advance = _quotationAdvanceMinor(advanceAmount.text);
+                    bool invalidDate(TextEditingController controller) {
+                      final value = controller.text.trim();
+                      return value.isNotEmpty &&
+                          (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value) ||
+                              DateTime.tryParse(value) == null);
+                    }
 
-                  if ([validity, delivery, invoice].any(invalidDate)) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          context.tr('Enter quotation dates as YYYY-MM-DD.'),
-                        ),
-                      ),
-                    );
-                    return;
-                  }
-                  if (attention.text.trim().length > 255 ||
-                      vehicle.text.trim().length > 100) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          context.tr(
-                            'Attention or vehicle number is too long.',
+                    if ([validity, delivery, invoice].any(invalidDate)) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            context.tr('Enter quotation dates as YYYY-MM-DD.'),
                           ),
                         ),
-                      ),
-                    );
-                    return;
-                  }
-                  if (advanceAmount.text.trim().isNotEmpty &&
-                      (advance == null || advance <= 0 || advance > total)) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          context.tr(
-                            'Enter an advance amount no greater than the quotation total.',
+                      );
+                      return;
+                    }
+                    if (attention.text.trim().length > 255 ||
+                        vehicle.text.trim().length > 100) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            context.tr(
+                              'Attention or vehicle number is too long.',
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                    return;
-                  }
-                  if (advanceAmount.text.trim().isNotEmpty &&
-                      advanceMethod == null) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          context.tr(
-                            'Choose a payment method for the advance.',
+                      );
+                      return;
+                    }
+                    if (advanceAmount.text.trim().isNotEmpty &&
+                        (advance == null || advance <= 0 || advance > total)) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            context.tr(
+                              'Enter an advance amount no greater than the quotation total.',
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                    return;
-                  }
-                  Navigator.pop(dialogContext, {
-                    'print': printAfterSave ? 'yes' : 'no',
-                    'validity': validity.text.trim(),
-                    'delivery': delivery.text.trim(),
-                    'invoice': invoice.text.trim(),
-                    'attention': attention.text.trim(),
-                    'terms': terms.text.trim(),
-                    'vehicle': vehicle.text.trim(),
-                    'advancePayment': informationalAdvance.text.trim(),
-                    'advanceAmount': advance == null
-                        ? ''
-                        : (advance / 100).toStringAsFixed(2),
-                    'advanceMethod': advanceMethod?.code ?? '',
-                    'advanceAccount': advanceAccount?.toString() ?? '',
-                    'taxCategory': taxCategory ?? '',
-                    'taxReasonCode': taxReasonCode.text.trim(),
-                    'taxReason': taxReason.text.trim(),
-                  });
-                },
-                icon: Icon(
-                  printAfterSave ? Icons.print_outlined : Icons.check_rounded,
-                ),
-                label: Text(
-                  context.tr(
-                    printAfterSave ? 'Save and print' : 'Save quotation',
+                      );
+                      return;
+                    }
+                    if (advanceAmount.text.trim().isNotEmpty &&
+                        advanceMethod == null) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            context.tr(
+                              'Choose a payment method for the advance.',
+                            ),
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    Navigator.pop(dialogContext, {
+                      'print': 'yes',
+                      'validity': validity.text.trim(),
+                      'delivery': delivery.text.trim(),
+                      'invoice': invoice.text.trim(),
+                      'attention': attention.text.trim(),
+                      'terms': terms.text.trim(),
+                      'vehicle': vehicle.text.trim(),
+                      'advancePayment': informationalAdvance.text.trim(),
+                      'advanceAmount': advance == null
+                          ? ''
+                          : (advance / 100).toStringAsFixed(2),
+                      'advanceMethod': advanceMethod?.code ?? '',
+                      'advanceAccount': advanceAccount?.toString() ?? '',
+                      'taxCategory': taxCategory ?? '',
+                      'taxReasonCode': taxReasonCode.text.trim(),
+                      'taxReason': taxReason.text.trim(),
+                    });
+                  },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
                   ),
+                  icon: const Icon(Icons.print_outlined, size: 18),
+                  label: Text(context.tr('Save and print')),
+                )
+              else
+                OutlinedButton.icon(
+                  onPressed: () {
+                    final advance = _quotationAdvanceMinor(advanceAmount.text);
+                    bool invalidDate(TextEditingController controller) {
+                      final value = controller.text.trim();
+                      return value.isNotEmpty &&
+                          (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value) ||
+                              DateTime.tryParse(value) == null);
+                    }
+
+                    if ([validity, delivery, invoice].any(invalidDate)) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            context.tr('Enter quotation dates as YYYY-MM-DD.'),
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    if (attention.text.trim().length > 255 ||
+                        vehicle.text.trim().length > 100) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            context.tr(
+                              'Attention or vehicle number is too long.',
+                            ),
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    if (advanceAmount.text.trim().isNotEmpty &&
+                        (advance == null || advance <= 0 || advance > total)) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            context.tr(
+                              'Enter an advance amount no greater than the quotation total.',
+                            ),
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    if (advanceAmount.text.trim().isNotEmpty &&
+                        advanceMethod == null) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            context.tr(
+                              'Choose a payment method for the advance.',
+                            ),
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    Navigator.pop(dialogContext, {
+                      'print': 'no',
+                      'validity': validity.text.trim(),
+                      'delivery': delivery.text.trim(),
+                      'invoice': invoice.text.trim(),
+                      'attention': attention.text.trim(),
+                      'terms': terms.text.trim(),
+                      'vehicle': vehicle.text.trim(),
+                      'advancePayment': informationalAdvance.text.trim(),
+                      'advanceAmount': advance == null
+                          ? ''
+                          : (advance / 100).toStringAsFixed(2),
+                      'advanceMethod': advanceMethod?.code ?? '',
+                      'advanceAccount': advanceAccount?.toString() ?? '',
+                      'taxCategory': taxCategory ?? '',
+                      'taxReasonCode': taxReasonCode.text.trim(),
+                      'taxReason': taxReason.text.trim(),
+                    });
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    side: const BorderSide(color: AppColors.primary),
+                  ),
+                  icon: const Icon(Icons.check_rounded, size: 18),
+                  label: Text(context.tr('Save quotation')),
                 ),
-              ),
           ],
         )),
       ),

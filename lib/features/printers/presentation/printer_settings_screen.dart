@@ -1851,7 +1851,7 @@ class _DocumentSettings extends StatelessWidget {
   Widget build(BuildContext context) {
     final key = settings.profileKey;
     final papers = settings.section == PrinterSection.barcode
-        ? const ['50 × 25 mm', '40 × 30 mm']
+        ? barcodePaperSizes.keys.toList()
         : const ['58mm', '80mm', 'A4'];
     final currentPaper = papers.contains(settings.paperSizes[key])
         ? settings.paperSizes[key]!

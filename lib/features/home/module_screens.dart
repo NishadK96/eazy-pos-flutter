@@ -3027,7 +3027,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
             'Customers',
             subtitle: 'Customer profiles for faster billing.',
             action: FilledButton.icon(
-              onPressed: () => _customerForm(context, ref),
+              onPressed: () => showCustomerForm(context, ref),
               icon: const Icon(Icons.person_add_alt_1),
               label: Text(context.tr('Add customer')),
             ),
@@ -3108,7 +3108,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
       final customer = detail.mergeMissingFrom(summary);
       if (!mounted) return;
       ref.read(appStoreProvider.notifier).updateCustomer(customer);
-      await _customerForm(context, ref, customer);
+      await showCustomerForm(context, ref, customer);
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -3125,7 +3125,9 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     }
   }
 
-  Future<void> _customerForm(
+}
+
+Future<Customer?> showCustomerForm(
     BuildContext context,
     WidgetRef ref, [
     Customer? existing,
@@ -3182,7 +3184,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     var payTermType = existing?.payTermType.isNotEmpty == true
         ? existing!.payTermType
         : 'days';
-    await showDialog<void>(
+    final result = await showDialog<Customer>(
       context: context,
       builder: (dialogContext) {
         final screenSize = MediaQuery.sizeOf(dialogContext);
@@ -3756,8 +3758,9 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                           final controller = ref.read(
                             backendControllerProvider.notifier,
                           );
+                          Customer? created;
                           if (existing == null) {
-                            await controller.createCustomer(
+                            created = await controller.createCustomer(
                               name: name.text.trim(),
                               mobile: mobile.text.trim(),
                               email: email.text.trim(),
@@ -3849,7 +3852,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                             );
                           }
                           if (dialogContext.mounted) {
-                            Navigator.pop(dialogContext);
+                            Navigator.pop(dialogContext, created);
                           }
                         } catch (exception) {
                           if (!dialogContext.mounted) return;
@@ -3903,8 +3906,8 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     payTermNumber.dispose();
     shippingAddress.dispose();
     position.dispose();
+    return result;
   }
-}
 
 String _customerSaveError(Object exception) {
   if (exception is! ApiException) {

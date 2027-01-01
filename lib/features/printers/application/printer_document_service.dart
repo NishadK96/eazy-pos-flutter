@@ -9,6 +9,7 @@ import 'package:printing/printing.dart';
 import '../../../core/utils/desktop_pdf_preview.dart';
 import '../../../shared/models/entities.dart';
 import '../domain/printer_settings.dart';
+import 'barcode_labels.dart';
 import '../../offline_pos/domain/provisional_receipt_qr.dart';
 import '../../../core/utils/pdf_fonts.dart';
 import 'android_bluetooth_printer.dart';
@@ -165,8 +166,8 @@ class PrinterDocumentService {
     if (paper == '80mm') {
       return PdfPageFormat(80 * PdfPageFormat.mm, 260 * PdfPageFormat.mm);
     }
-    if (paper == '50 × 25 mm') {
-      return PdfPageFormat(50 * PdfPageFormat.mm, 25 * PdfPageFormat.mm);
+    if (barcodePaperSizes.containsKey(paper)) {
+      return barcodeFormat(paper);
     }
     return PdfPageFormat.a4;
   }
@@ -288,43 +289,18 @@ class PrinterDocumentService {
     final erpTemplate = template == PrinterTemplate.erp;
     final paper = settings.paperSizes[profile] ?? '80mm';
     final format = formatFor(paper);
+    if (settings.section == PrinterSection.barcode) {
+      return buildBarcodeLabels(
+        settings: settings,
+        size: barcodePaperSizes.containsKey(paper) ? paper : barcodePaperSizes.keys.first,
+        name: 'Sample Product',
+        code: 'SKU-1000',
+        price: 4900,
+        store: 'EAZY POS',
+      );
+    }
     final doc = pw.Document();
     final theme = await PdfFonts.arabicTheme();
-    if (settings.section == PrinterSection.barcode) {
-      doc.addPage(
-        pw.Page(
-          pageFormat: format,
-          theme: theme,
-          margin: const pw.EdgeInsets.all(8),
-          build: (_) => pw.Column(
-            mainAxisAlignment: pw.MainAxisAlignment.center,
-            children: [
-              if (settings.showStoreName)
-                pw.Text(
-                  'EAZY POS',
-                  style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
-                ),
-              pw.Text('Sample Product', maxLines: 1),
-              if (settings.showPrice)
-                pw.Text(
-                  'SAR 49.00',
-                  style: pw.TextStyle(
-                    fontSize: 13,
-                    fontWeight: pw.FontWeight.bold,
-                  ),
-                ),
-              pw.BarcodeWidget(
-                barcode: pw.Barcode.code128(),
-                data: 'SKU-1000',
-                height: settings.barcodeHeight.toDouble(),
-                drawText: true,
-              ),
-            ],
-          ),
-        ),
-      );
-      return doc.save();
-    }
     if (settings.section == PrinterSection.billing && !erpTemplate) {
       doc.addPage(
         pw.Page(

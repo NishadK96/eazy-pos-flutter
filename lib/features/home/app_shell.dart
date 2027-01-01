@@ -27,6 +27,7 @@ const destinations = [
   ('/pos', 'POS', Icons.point_of_sale_outlined),
   ('/dashboard', 'Dashboard', Icons.space_dashboard_outlined),
   ('/products', 'Products', Icons.inventory_2_outlined),
+  ('/barcode-printing', 'Barcode printing', Icons.qr_code_2_outlined),
   ('/categories', 'Categories', Icons.category_outlined),
   ('/purchases', 'Purchases', Icons.shopping_cart_checkout),
   ('/suppliers', 'Suppliers', Icons.local_shipping_outlined),

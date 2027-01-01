@@ -1,5 +1,13 @@
 enum PrinterSection { billing, quotation, kitchen, barcode }
 
+const barcodePaperSizes = <String, (int, int)>{
+  '50 × 25 mm': (50, 25),
+  '40 × 30 mm': (40, 30),
+  '60 × 40 mm': (60, 40),
+  '70 × 40 mm': (70, 40),
+  '100 × 50 mm': (100, 50),
+};
+
 enum BillingAudience { retail, business }
 
 class InvoicePrintRoute {
