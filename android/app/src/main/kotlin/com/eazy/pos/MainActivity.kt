@@ -467,26 +467,8 @@ class MainActivity : FlutterActivity() {
                 if (!connection.claimInterface(usbInterface, true)) {
                     throw IllegalStateException("Could not claim the USB printer interface.")
                 }
-                var offset = 0
-                while (offset < bytes.size) {
-                    // One endpoint-aligned burst at a time. A negative result
-                    // can include bytes already received; never replay it.
-                    val count = minOf(endpoint.maxPacketSize.coerceIn(64, 512) *
-                        (if (endpoint.maxPacketSize == 64) 8 else 1), bytes.size - offset)
-                    var written = connection.bulkTransfer(endpoint, bytes, offset, count, 5000)
-                    var stalls = 0
-                    while (written == 0 && stalls < 3) {
-                        Thread.sleep(100L shl stalls++)
-                        written = connection.bulkTransfer(endpoint, bytes, offset, count, 5000)
-                    }
-                    if (written !in 1..count) {
-                        throw IllegalStateException(
-                            "USB transfer interrupted after $offset of ${bytes.size} bytes. " +
-                            "Check the ticket and printer before retrying."
-                        )
-                    }
-                    offset += written
-                    if (offset < bytes.size) Thread.sleep(8)
+                writeUsbTicket(bytes.size, endpoint.maxPacketSize) { offset, count ->
+                    connection.bulkTransfer(endpoint, bytes, offset, count, 5000)
                 }
                 runOnUiThread { result.success(true) }
             } catch (error: Exception) {
