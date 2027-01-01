@@ -620,25 +620,12 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     final lines = _lines.values.toList(growable: false);
     final tickets = <OfflineTicket>[];
     if (localKot && owner != null) {
-      final cache = OfflineKitchenRoutes(owner.businessId, owner.userId, locationId);
-      final routes = isAnasKitchen(owner.businessId, locationId)
-          ? const [KitchenPrinterRoute(id: 'anas', scope: 'all_categories',
-              printer: KitchenErpPrinter(id: anasKotPrinterId, name: 'KITCHEN KOT'),
-              priority: 0, isActive: true)]
-          : await cache.read();
+      tickets.addAll(await _planOfflineTickets(
+        owner.businessId, owner.userId, locationId, lines,
+      ));
       if (!mounted) throw const ApiException('Order was not saved.');
-      tickets.addAll(cache.plan(routes, lines, ref.read(printerControllerProvider).kitchenPrinter));
     }
     var reserved = false;
-    Future<Uint8List> renderTicket(OfflineTicket ticket, Sale sale) =>
-        PrinterDocumentService.kitchenTicket(
-          ticket.job(sale),
-          offlineMetadata: [
-            sale.createdAt.toLocal().toString().substring(0, 16),
-            if (sale.tableId.isNotEmpty) 'Table ID ${sale.tableId}',
-            sale.saleNote,
-          ].join('\n'),
-        );
     Future<Uint8List?>? prepared;
     final prepareFirst = tickets.isNotEmpty &&
         tickets.first.printer.url == AndroidBluetoothPrinter.sunmiUrl;
@@ -652,7 +639,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
             // Rendering is speculative. Only the durable reservation below
             // authorizes submission. A failed preview can be rendered again.
             onSaveTiming?.call('KOT render alongside save');
-            prepared = Future.sync(() => renderTicket(tickets.first, sale))
+            prepared = Future.sync(() => _renderOfflineTicket(tickets.first, sale))
                 .then<Uint8List?>((bytes) => bytes, onError: (Object _) => null);
           },
           locationId: locationId,
@@ -682,7 +669,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           mark('KOT start');
           final pending = prepared;
           prepared = null;
-          final bytes = (await pending) ?? await renderTicket(ticket, sale);
+          final bytes = (await pending) ?? await _renderOfflineTicket(ticket, sale);
           mark('KOT rendered');
           final accepted = await PrinterDocumentService.printPdfBytes(
             onTiming: mark,
@@ -702,6 +689,12 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           final code = error is PlatformException ? error.code : 'unknown';
           writeCheckoutTiming('${DateTime.now().toUtc()} | ${PrintDiagnostics.tag(sale.localId)} | KOT failed $code');
           if (!mounted) break;
+          if (printer.url == AndroidBluetoothPrinter.sunmiUrl ||
+              AndroidBluetoothPrinter.isInnerAlias(printer)) {
+            _show('Order saved offline. Kitchen printing could not be confirmed. '
+                'Check the paper, then retry from Previous orders if needed.');
+            break;
+          }
           final usb = AndroidBluetoothPrinter.supported &&
               printer.url.startsWith(AndroidBluetoothPrinter.usbUrlPrefix);
           final retry = await showDialog<bool>(
@@ -1225,10 +1218,86 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
     }
   }
 
+  Future<List<OfflineTicket>> _planOfflineTickets(
+    String businessId, String userId, String locationId, List<CartLine> lines,
+  ) async {
+    final cache = OfflineKitchenRoutes(businessId, userId, locationId);
+    final routes = isAnasKitchen(businessId, locationId)
+        ? const [KitchenPrinterRoute(id: 'anas', scope: 'all_categories',
+            printer: KitchenErpPrinter(id: anasKotPrinterId, name: 'KITCHEN KOT'),
+            priority: 0, isActive: true)]
+        : await cache.read();
+    if (!mounted) return [];
+    return cache.plan(routes, lines, ref.read(printerControllerProvider).kitchenPrinter);
+  }
+
+  Future<Uint8List> _renderOfflineTicket(OfflineTicket ticket, Sale sale) =>
+        PrinterDocumentService.kitchenTicket(
+          ticket.job(sale),
+          offlineMetadata: [
+            sale.createdAt.toLocal().toString().substring(0, 16),
+            if (sale.tableId.isNotEmpty) 'Table ID ${sale.tableId}',
+            sale.saleNote,
+          ].join('\n'),
+        );
+
+  bool _retryingOfflineKot = false;
+
+  Future<void> _retrySavedOfflineKot(Sale order) async {
+    if (_retryingOfflineKot) return;
+    final owner = ref.read(offlinePosControllerProvider).asData?.value.context;
+    if (owner == null || owner.locationId != order.locationId) {
+      _show('Open the original location to retry this kitchen ticket.');
+      return;
+    }
+    _retryingOfflineKot = true;
+    try {
+      final tickets = await _planOfflineTickets(
+        owner.businessId, owner.userId, order.locationId, order.items,
+      );
+      if (!mounted) return;
+      if (tickets.isEmpty) {
+        _show('No kitchen printer is configured for this saved order.');
+        return;
+      }
+      for (final ticket in tickets) {
+        if (!mounted) return;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('Retry saved kitchen ticket'),
+            content: Text('Check ${ticket.printer.name}. Retry only if the ticket did not print.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Skip')),
+              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Retry print')),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) continue;
+        try {
+          final job = ticket.job(order);
+          final bytes = await _renderOfflineTicket(ticket, order);
+          if (!mounted) return;
+          final accepted = await PrinterDocumentService.printPdfBytes(
+            bytes, name: 'Offline KOT ${job.transactionId}', printer: ticket.printer,
+            format: PrinterDocumentService.kitchenFormat(job.template),
+            useWindowsDriver: true,
+          );
+          if (!accepted) throw StateError('The printer rejected the ticket.');
+          if (mounted) _show('Kitchen ticket printed from the saved order.');
+        } catch (error) {
+          if (mounted) _show('Kitchen printing could not be confirmed. Check the printer before retrying.');
+        }
+      }
+    } finally {
+      _retryingOfflineKot = false;
+    }
+  }
+
   Future<void> _printSavedKitchenTicket(Sale order) async {
     final transactionId = order.serverId;
     if (transactionId == null || transactionId.isEmpty) {
-      _show('This order has not been synced yet.');
+      await _retrySavedOfflineKot(order);
       return;
     }
     try {
@@ -1962,12 +2031,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
                                             _previewSavedOrderBill(order),
                                         onPrintBill: () =>
                                             _printSavedOrderBill(order),
-                                        onPrintKitchenTicket:
-                                            order.serverId == null
-                                            ? null
-                                            : () => _printSavedKitchenTicket(
-                                                order,
-                                              ),
+                                        onPrintKitchenTicket: () => _printSavedKitchenTicket(order),
                                       ),
                                     );
                                   }
@@ -2058,13 +2122,7 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
                                                         _printSavedOrderBill(
                                                           order,
                                                         ),
-                                                    onPrintKitchenTicket:
-                                                        order.serverId == null
-                                                        ? null
-                                                        : () =>
-                                                              _printSavedKitchenTicket(
-                                                                order,
-                                                              ),
+                                                    onPrintKitchenTicket: () => _printSavedKitchenTicket(order),
                                                   ),
                                             );
                                           }
