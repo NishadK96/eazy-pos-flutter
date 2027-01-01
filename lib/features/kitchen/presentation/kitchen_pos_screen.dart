@@ -661,15 +661,28 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
       if (!reserved) break;
       final printer = ticket.printer;
       final job = ticket.job(sale);
+      if (_isSunmiDestination(ticket)) {
+        final pending = identical(ticket, tickets.first) ? prepared : null;
+        final previous = _sunmiPrintTail;
+        final printing = previous.then((_) => _printOfflineSunmiKot(ticket, sale, pending));
+        late final Future<void> tracked;
+        tracked = printing.whenComplete(() {
+          if (identical(_pendingSunmiKots[sale.localId], tracked)) {
+            _pendingSunmiKots.remove(sale.localId);
+          }
+        });
+        _sunmiPrintTail = tracked;
+        _pendingSunmiKots[sale.localId] = tracked;
+        onSaveTiming?.call('SUNMI KOT scheduled');
+        continue;
+      }
       while (true) {
         try {
           final kotWatch = Stopwatch()..start();
           final steps = <String>[];
           void mark(String stage) => steps.add('${kotWatch.elapsedMilliseconds}ms $stage');
           mark('KOT start');
-          final pending = prepared;
-          prepared = null;
-          final bytes = (await pending) ?? await _renderOfflineTicket(ticket, sale);
+          final bytes = await _renderOfflineTicket(ticket, sale);
           mark('KOT rendered');
           final accepted = await PrinterDocumentService.printPdfBytes(
             onTiming: mark,
@@ -689,12 +702,6 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           final code = error is PlatformException ? error.code : 'unknown';
           writeCheckoutTiming('${DateTime.now().toUtc()} | ${PrintDiagnostics.tag(sale.localId)} | KOT failed $code');
           if (!mounted) break;
-          if (printer.url == AndroidBluetoothPrinter.sunmiUrl ||
-              AndroidBluetoothPrinter.isInnerAlias(printer)) {
-            _show('Order saved offline. Kitchen printing could not be confirmed. '
-                'Check the paper, then retry from Previous orders if needed.');
-            break;
-          }
           final usb = AndroidBluetoothPrinter.supported &&
               printer.url.startsWith(AndroidBluetoothPrinter.usbUrlPrefix);
           final retry = await showDialog<bool>(
@@ -1181,6 +1188,8 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
   }
 
   Future<void> _printSavedOrderBill(Sale order) async {
+    await _pendingSunmiKots[order.localId];
+    if (!mounted) return;
     final stopwatch = Stopwatch()..start();
     final timing = <String>[];
     void record(String stage) =>
@@ -1241,10 +1250,52 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
           ].join('\n'),
         );
 
+  Future<void> _sunmiPrintTail = Future.value();
+  final _pendingSunmiKots = <String, Future<void>>{};
+
+  bool _isSunmiDestination(OfflineTicket ticket) =>
+      ticket.printer.url == AndroidBluetoothPrinter.sunmiUrl ||
+      AndroidBluetoothPrinter.isInnerAlias(ticket.printer);
+
+  Future<void> _printOfflineSunmiKot(
+    OfflineTicket ticket, Sale sale, Future<Uint8List?>? prepared,
+  ) async {
+    final tag = PrintDiagnostics.tag(sale.localId);
+    final watch = Stopwatch()..start();
+    final steps = <String>[];
+    void mark(String stage) => steps.add('${watch.elapsedMilliseconds}ms $stage');
+    try {
+      mark('background SUNMI KOT start');
+      final job = ticket.job(sale);
+      final bytes = (await prepared) ?? await _renderOfflineTicket(ticket, sale);
+      final accepted = await PrinterDocumentService.printPdfBytes(
+        bytes,
+        name: 'Offline KOT ${job.transactionId}',
+        printer: ticket.printer,
+        format: PrinterDocumentService.kitchenFormat(job.template),
+        onTiming: mark,
+      );
+      if (!accepted) throw StateError('The printer rejected the ticket.');
+      mark('KOT accepted');
+    } catch (_) {
+      mark('KOT unconfirmed');
+      if (mounted) {
+        _show('Order saved offline. Kitchen printing could not be confirmed. '
+            'Check the paper, then retry from Previous orders if needed.');
+      }
+    } finally {
+      writeCheckoutTiming('${DateTime.now().toUtc()} | $tag | ${steps.join(' | ')}');
+    }
+  }
+
   bool _retryingOfflineKot = false;
 
   Future<void> _retrySavedOfflineKot(Sale order) async {
     if (_retryingOfflineKot) return;
+    if (_pendingSunmiKots.containsKey(order.localId)) {
+      _show('The first kitchen print attempt is still running.');
+      return;
+    }
     final owner = ref.read(offlinePosControllerProvider).asData?.value.context;
     if (owner == null || owner.locationId != order.locationId) {
       _show('Open the original location to retry this kitchen ticket.');
@@ -2447,8 +2498,12 @@ class _KitchenPosScreenState extends ConsumerState<KitchenPosScreen> {
         final sale = await _queueOfflineOrder('final', resetOrder: false);
         if (!mounted) return;
         if (print) {
-          await _printSavedOrderBill(sale);
-          if (!mounted) return;
+          if (_pendingSunmiKots.containsKey(sale.localId)) {
+            unawaited(_printSavedOrderBill(sale));
+          } else {
+            await _printSavedOrderBill(sale);
+            if (!mounted) return;
+          }
         }
         _resetOrder();
         await _showCustomerOrder(sale);

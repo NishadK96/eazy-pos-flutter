@@ -261,34 +261,48 @@ class MainActivity : FlutterActivity() {
         }.start()
     }
 
-    private fun printSunmiTransaction(service: SunmiPrinterService, bytes: ByteArray) {
+    private fun printSunmiTransaction(
+        service: SunmiPrinterService,
+        bytes: ByteArray,
+        mark: (String) -> Unit,
+    ) {
         val confirmation = SunmiPrintConfirmation()
         val callback = object : InnerResultCallback() {
             // A successful command only means the service accepted it.
             override fun onRunResult(success: Boolean) {
+                mark("command callback accepted=$success")
                 if (!success) confirmation.finish(false)
             }
 
             override fun onReturnString(value: String?) = Unit
 
             override fun onRaiseException(code: Int, message: String?) {
+                mark("exception callback code=$code")
                 confirmation.finish(false)
             }
 
             override fun onPrintResult(code: Int, message: String?) {
+                mark("print result callback code=$code")
                 confirmation.finish(code == 0)
             }
         }
+        mark("enter buffer called")
         service.enterPrinterBuffer(true)
+        mark("enter buffer returned")
         try {
+            mark("send RAW called")
             service.sendRAWData(bytes, callback)
+            mark("send RAW returned")
         } catch (error: Exception) {
             // Discard only an uncommitted buffer. Never repeat an uncertain commit.
             runCatching { service.exitPrinterBuffer(false) }
             throw error
         }
+        mark("commit buffer called")
         service.exitPrinterBufferWithCallback(true, callback)
+        mark("commit buffer returned; awaiting print result")
         confirmation.await()
+        mark("print confirmed")
     }
 
     private fun printBytes(call: MethodCall, result: MethodChannel.Result) {
@@ -301,32 +315,55 @@ class MainActivity : FlutterActivity() {
                 return
             }
             Thread {
+                val started = android.os.SystemClock.elapsedRealtime()
+                val job = java.util.UUID.randomUUID().toString().take(8)
+                val events = mutableListOf<String>()
+                fun mark(stage: String) {
+                    val entry = "${android.os.SystemClock.elapsedRealtime() - started}ms $stage"
+                    synchronized(events) { if (events.size < 48) events.add(entry) }
+                    android.util.Log.i("EazyPOS-SUNMI", "$job $entry")
+                }
+                fun trace() = synchronized(events) { events.toList() }
                 try {
+                    mark("waiting for printer lock; bytes=${bytes.size}")
                     synchronized(sunmiJobLock) {
+                        mark("printer lock acquired")
                         submitWhenReady(status = {
-                            try {
+                            mark("read printer state called")
+                            val state = try {
                                 service.updatePrinterState()
                             } catch (_: AbstractMethodError) {
                                 0
                             } catch (_: UnsupportedOperationException) {
                                 0
                             }
-                        }) { printSunmiTransaction(service, bytes) }
+                            mark("printer state=$state")
+                            state
+                        }) { printSunmiTransaction(service, bytes, ::mark) }
                         // Model strings vary by firmware. Submit one cut after
                         // the feed, before another job can enter this lock.
                         try {
+                            mark("cut called")
                             service.cutPaper(null)
+                            mark("cut returned")
                         } catch (error: Exception) {
                             // A missing cutter must never cause a job reprint.
                             android.util.Log.w("EazyPOS", "Cut unavailable on ${Build.MODEL}", error)
                         }
                     }
-                    runOnUiThread { result.success(true) }
+                    runOnUiThread {
+                        if (call.argument<Boolean>("returnSunmiTrace") == true) {
+                            result.success(mapOf("printed" to true, "trace" to trace()))
+                        } else {
+                            result.success(true)
+                        }
+                    }
                 } catch (error: Exception) {
                     val code = if (error is SunmiNotReady) "SUNMI_STATE_${error.status}" else "SUNMI_PRINT"
                     val message = if (error is SunmiNotReady) error.message else
                         "SUNMI did not confirm printing. Check the paper before reprinting."
-                    runOnUiThread { result.error(code, message, null) }
+                    mark("job failed: ${error.javaClass.simpleName}")
+                    runOnUiThread { result.error(code, message, trace()) }
                 }
             }.start()
             return

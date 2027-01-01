@@ -28,6 +28,9 @@ class PrintDiagnostics {
     'KOT rendered',
     'KOT accepted',
     'KOT failed',
+    'KOT unconfirmed',
+    'SUNMI KOT scheduled',
+    'background SUNMI KOT start',
     'provisional print started',
     'Anas logo cache hit',
     'Anas logo cache miss',
@@ -66,6 +69,14 @@ class PrintDiagnostics {
     final counters = RegExp(
       r'^(ticket=[a-f0-9]{12}|destinations=[0-9]{1,3} aliases_skipped=[0-9]{1,3}|receipt copy=[1-9]/[1-9]|receipt (start|accepted|failed|alias skipped))$',
     );
+    final nativeSunmi = RegExp(
+      r'^SUNMI native \d{1,9}ms (waiting for printer lock; bytes=\d{1,9}|'
+      r'printer lock acquired|read printer state called|printer state=-?\d{1,9}|'
+      r'(enter buffer|send RAW|cut) (called|returned)|commit buffer called|'
+      r'commit buffer returned; awaiting print result|print confirmed|'
+      r'command callback accepted=(true|false)|(exception|print result) callback code=-?\d{1,9}|'
+      r'job failed: [A-Za-z0-9_]{1,60})$',
+    );
     if (raw.contains('offline_qr_prepare ')) {
       return raw.contains('result=cached')
           ? 'QR seller cached'
@@ -81,6 +92,10 @@ class PrintDiagnostics {
       if (match == null) continue;
       final stage = match[2]!;
       final ms = match[1];
+      if (nativeSunmi.hasMatch(stage)) {
+        parts.add(part);
+        continue;
+      }
       for (final label in stages) {
         if (stage == label ||
             stage.startsWith('$label ') ||

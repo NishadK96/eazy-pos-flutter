@@ -201,17 +201,32 @@ class AndroidBluetoothPrinter {
     if (sunmi) onTiming?.call('sunmi service submission started');
     final transport = sunmi ? 'SUNMI' : usb ? 'USB' : 'Bluetooth';
     onTiming?.call('$transport submission');
+    void reportNativeTrace(Object? trace) {
+      if (trace is! List) return;
+      for (final stage in trace.whereType<String>()) {
+        onTiming?.call('SUNMI native $stage');
+      }
+    }
+    Future<bool?> submit() async {
+      final result = await _channel.invokeMethod<Object>('printBytes', {
+        'transport': sunmi ? 'sunmi' : (usb ? 'usb' : 'bluetooth'),
+        'address': address,
+        'bytes': output.takeBytes(),
+        if (sunmi) 'returnSunmiTrace': true,
+      });
+      if (result is Map) {
+        reportNativeTrace(result['trace']);
+        return result['printed'] == true;
+      }
+      return result == true;
+    }
     try {
-    Future<bool?> submit() => _channel.invokeMethod<bool>('printBytes', {
-      'transport': sunmi ? 'sunmi' : (usb ? 'usb' : 'bluetooth'),
-      'address': address,
-      'bytes': output.takeBytes(),
-    });
-    final printed = sunmi ? await _sunmiGuard.send(submit) : await submit();
-    if (sunmi) onTiming?.call('sunmi service submission returned');
-    onTiming?.call(printed == true ? '$transport accepted' : '$transport failed');
-    return printed == true;
+      final printed = sunmi ? await _sunmiGuard.send(submit) : await submit();
+      if (sunmi) onTiming?.call('sunmi service submission returned');
+      onTiming?.call(printed == true ? '$transport accepted' : '$transport failed');
+      return printed == true;
     } on PlatformException catch (error) {
+      if (sunmi) reportNativeTrace(error.details);
       if (sunmi && error.code.startsWith('SUNMI_STATE_')) {
         onTiming?.call('SUNMI failed ${error.code}');
         throw StateError(error.message ?? 'Check the SUNMI printer.');

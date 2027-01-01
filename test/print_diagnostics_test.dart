@@ -70,6 +70,15 @@ void main() {
   test('captures receipt and KOT milestones', () {
     expect(
       PrintDiagnostics.sanitize(
+        '3ms SUNMI native 1ms printer state=1 | '
+        '10005ms SUNMI native 10003ms job failed: IllegalStateException | '
+        '10006ms SUNMI native secret',
+      ),
+      '3ms SUNMI native 1ms printer state=1 | '
+      '10005ms SUNMI native 10003ms job failed: IllegalStateException',
+    );
+    expect(
+      PrintDiagnostics.sanitize(
         '0ms QR included | 7ms Anas logo cache hit | 9ms sunmi raster page 1 encoded natively',
       ),
       '0ms QR included | 7ms Anas logo cache hit | 9ms SUNMI page encoded',
